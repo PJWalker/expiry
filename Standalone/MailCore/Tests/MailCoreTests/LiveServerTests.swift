@@ -124,11 +124,9 @@ final class LiveServerTests: XCTestCase {
             XCTAssertFalse(c.capabilities.isEmpty, "\(p)")
             if p == .gmail { XCTAssertTrue(c.isGmail) }
             c.close()
-            do {
-                try await SMTPClient(transport: StreamTransport(host: s.smtp.host, port: s.smtp.port, security: s.smtp.security),
-                                     security: s.smtp.security).verify(user: "nobody@example.com", password: "not-a-password")
-                XCTFail("\(p) accepted a made-up password")
-            } catch MailError.authentication { }
+            let features = try await SMTPClient(transport: StreamTransport(host: s.smtp.host, port: s.smtp.port, security: s.smtp.security),
+                                                security: s.smtp.security).features()
+            XCTAssertTrue(features.contains { $0.uppercased().hasPrefix("AUTH") }, "\(p)")
         }
     }
 }

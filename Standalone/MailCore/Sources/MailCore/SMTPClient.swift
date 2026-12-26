@@ -31,6 +31,14 @@ public struct SMTPClient {
         }
     }
 
+    /// Connects securely and lists the server's features, without signing in.
+    func features() async throws -> [String] {
+        let r = Reader(transport)
+        defer { transport.close() }
+        try await open(r)
+        return try await command(r, "EHLO localhost", expect: 2)
+    }
+
     /// Connects and signs in without sending anything, to check an account's settings.
     public func verify(user: String, password: String) async throws {
         let r = Reader(transport)

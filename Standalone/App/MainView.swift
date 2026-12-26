@@ -229,31 +229,15 @@ struct ConversationListView: View {
         @Bindable var model = model
         ScrollViewReader { scroll in
             List(selection: $model.selection) {
-                ForEach(model.conversations) { c in
-                    let isSelected = model.selection.contains(c.id)
-                    let isStrong = isSelected && isFocused && activeState == .key
-                    ConversationRow(conversation: c, isStrong: isStrong)
-                        .tag(c.id)
-                        .draggable(c.id)
-                        .listRowInsets(EdgeInsets())
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(
-                            RoundedRectangle(cornerRadius: Style.radius)
-                                .fill(isStrong ? Style.selection : isSelected ? Style.quietSelection : .clear)
-                                .padding(.horizontal, 6))
-                        .swipeActions(edge: .leading) {
-                            Button(c.isUnread ? "Read" : "Unread", systemImage: c.isUnread ? "envelope.open" : "envelope.badge") { model.toggleRead([c]) }
-                                .tint(.blue)
-                        }
-                        .swipeActions(edge: .trailing) {
-                            if c.messages.contains(where: \.isInInbox) {
-                                Button("Archive", systemImage: "archivebox") { model.archive([c]) }.tint(.purple)
-                            } else {
-                                Button("Inbox", systemImage: "tray.and.arrow.down") { model.moveToInbox([c]) }.tint(.blue)
-                            }
-                            Button(c.isFlagged ? "Unflag" : "Flag", systemImage: "flag") { model.toggleFlag([c]) }.tint(.orange)
-                            Button("Delete", systemImage: "trash") { model.trash([c]) }.tint(.red)
-                        }
+                ForEach(model.groups) { g in
+                    let isOpen = !model.collapsedGroups.contains(g.id)
+                    if model.grouping != .none {
+                        GroupHeading(group: g, isOpen: isOpen)
+                            .listRowInsets(EdgeInsets())
+                            .listRowSeparator(.hidden)
+                            .selectionDisabled()
+                    }
+                    if isOpen { ForEach(g.conversations) { row($0) } }
                 }
                 if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .expiring {
                     Group {
@@ -293,6 +277,33 @@ struct ConversationListView: View {
         }
     }
 
+    private func row(_ c: Conversation) -> some View {
+        let isSelected = model.selection.contains(c.id)
+        let isStrong = isSelected && isFocused && activeState == .key
+        return ConversationRow(conversation: c, isStrong: isStrong)
+            .tag(c.id)
+            .draggable(c.id)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Style.radius)
+                    .fill(isStrong ? Style.selection : isSelected ? Style.quietSelection : .clear)
+                    .padding(.horizontal, 6))
+            .swipeActions(edge: .leading) {
+                Button(c.isUnread ? "Read" : "Unread", systemImage: c.isUnread ? "envelope.open" : "envelope.badge") { model.toggleRead([c]) }
+                    .tint(.blue)
+            }
+            .swipeActions(edge: .trailing) {
+                if c.messages.contains(where: \.isInInbox) {
+                    Button("Archive", systemImage: "archivebox") { model.archive([c]) }.tint(.purple)
+                } else {
+                    Button("Inbox", systemImage: "tray.and.arrow.down") { model.moveToInbox([c]) }.tint(.blue)
+                }
+                Button(c.isFlagged ? "Unflag" : "Flag", systemImage: "flag") { model.toggleFlag([c]) }.tint(.orange)
+                Button("Delete", systemImage: "trash") { model.trash([c]) }.tint(.red)
+            }
+    }
+
     private var empty: String {
         switch model.place?.view {
         case .expiring: "Nothing is due to expire"
@@ -301,6 +312,48 @@ struct ConversationListView: View {
         case .inbox: "Inbox is empty"
         default: "No messages"
         }
+    }
+}
+
+/// A sender, day or label above its conversations. Click to fold it, right-click to act on all of it.
+struct GroupHeading: View {
+    @Environment(AppModel.self) private var model
+    let group: ConversationGroup
+    let isOpen: Bool
+
+    var body: some View {
+        Button { model.toggleGroup(group.id) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 7)
+                Text(group.title).font(.system(size: 13, weight: group.unread > 0 ? .semibold : .medium)).lineLimit(1)
+                if group.conversations.count > 1 { Text("\(group.conversations.count)") }
+                Spacer(minLength: 4)
+                // Folded, the group still shows what its rows would have.
+                if !isOpen {
+                    if group.unread > 0 { Text("\(group.unread) unread") }
+                    Text(Dates.list(group.newest)).monospacedDigit()
+                }
+            }
+            .font(.system(size: 11)).foregroundStyle(.primary, .secondary)
+            .padding(.leading, 12).padding(.trailing, 14).padding(.top, 4)
+            .frame(height: 26)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .contextMenu { ConversationMenu(conversations: group.conversations) }
+        .accessibilityLabel("\(group.title), \(group.conversations.count) conversations")
+        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+    }
+}
+
+/// How the list is grouped and sorted. In the toolbar and the View menu.
+struct ArrangeMenu: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        Picker("Group By", selection: $model.grouping) { ForEach(ListGrouping.allCases, id: \.self) { Text($0.title).tag($0) } }
+        Picker("Sort By", selection: $model.sort) { ForEach(ListSort.allCases, id: \.self) { Text($0.title).tag($0) } }
     }
 }
 
@@ -319,39 +372,63 @@ struct ConversationRow: View {
             Circle().fill(c.isUnread ? (isStrong ? .white : Color.accentColor) : .clear).frame(width: 7, height: 7)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
                 .accessibilityLabel(c.isUnread ? "Unread" : "").accessibilityHidden(!c.isUnread)
-            VStack(alignment: .leading, spacing: 1) {
+            if model.grouping == .sender {
+                // The heading already says who, so one line is enough.
                 HStack(spacing: 4) {
-                    Text(who).font(.system(size: 13, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
-                    if c.messages.count > 1 {
-                        Text("\(c.messages.count)").accessibilityLabel("\(c.messages.count) messages")
-                    }
-                    Spacer(minLength: 4)
-                    if c.hasAttachments { Image(systemName: "paperclip").accessibilityLabel("Has attachments") }
-                    if c.isFlagged {
-                        Image(systemName: "flag.fill").foregroundStyle(isStrong ? .white : .orange).accessibilityLabel("Flagged")
-                    }
-                    Text(Dates.list(c.latest.received)).monospacedDigit()
+                    summary(main, isBold: c.isUnread)
+                    if c.messages.count > 1 { Text("\(c.messages.count)").accessibilityLabel("\(c.messages.count) messages") }
+                    marks
                 }
-                HStack(spacing: 4) {
-                    ForEach(c.userLabels.prefix(2), id: \.self) { l in
-                        Text(l.split(separator: "/").last.map(String.init) ?? l).font(.system(size: 10)).lineLimit(1).fixedSize()
-                            .padding(.horizontal, 4)
-                            .background(isStrong ? Color.white.opacity(0.2) : Style.on, in: .rect(cornerRadius: 3))
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 4) {
+                        Text(who).font(.system(size: 13, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
+                        if c.messages.count > 1 {
+                            Text("\(c.messages.count)").accessibilityLabel("\(c.messages.count) messages")
+                        }
+                        Spacer(minLength: 4)
+                        marks
                     }
-                    Text("\(Text(c.subject).foregroundStyle(main))  \(c.latest.snippet)").font(.system(size: 12)).lineLimit(1)
-                    Spacer(minLength: 4)
-                    // Quiet by design: the list should look like any other inbox.
-                    if let due = c.due {
-                        hint(Dates.day(due), "calendar").help("Due \(Dates.day(due))")
-                    } else if let at = c.expiresAt {
-                        hint(Dates.remaining(until: at), "hourglass").help("Expires \(Dates.full(at))")
+                    HStack(spacing: 4) {
+                        summary(main, isBold: false)
+                        expiryHint
                     }
                 }
             }
         }
         .font(.system(size: 11)).foregroundStyle(quiet)
         .padding(.leading, 12).padding(.trailing, 14)
-        .frame(height: 40)
+        .frame(height: model.grouping == .sender ? 24 : 40)
+    }
+
+    @ViewBuilder private func summary(_ main: Color, isBold: Bool) -> some View {
+        ForEach(conversation.userLabels.prefix(2), id: \.self) { l in
+            Text(l.split(separator: "/").last.map(String.init) ?? l).font(.system(size: 10)).lineLimit(1).fixedSize()
+                .padding(.horizontal, 4)
+                .background(isStrong ? Color.white.opacity(0.2) : Style.on, in: .rect(cornerRadius: 3))
+        }
+        Text("\(Text(conversation.subject).fontWeight(isBold ? .semibold : .regular).foregroundStyle(main))  \(conversation.latest.snippet)")
+            .font(.system(size: 12)).lineLimit(1)
+        Spacer(minLength: 4)
+    }
+
+    @ViewBuilder private var marks: some View {
+        let c = conversation
+        if model.grouping == .sender { expiryHint }
+        if c.hasAttachments { Image(systemName: "paperclip").accessibilityLabel("Has attachments") }
+        if c.isFlagged {
+            Image(systemName: "flag.fill").foregroundStyle(isStrong ? .white : .orange).accessibilityLabel("Flagged")
+        }
+        Text(Dates.list(c.latest.received)).monospacedDigit().fixedSize()
+    }
+
+    // Quiet by design: the list should look like any other inbox.
+    @ViewBuilder private var expiryHint: some View {
+        if let due = conversation.due {
+            hint(Dates.day(due), "calendar").help("Due \(Dates.day(due))")
+        } else if let at = conversation.expiresAt {
+            hint(Dates.remaining(until: at), "hourglass").help("Expires \(Dates.full(at))")
+        }
     }
 
     private func hint(_ text: String, _ icon: String) -> some View {

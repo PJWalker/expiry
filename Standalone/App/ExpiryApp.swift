@@ -78,6 +78,7 @@ struct MailCommands: Commands {
                 .disabled(isMailWindow != true)
         }
         CommandGroup(after: .toolbar) {
+            ArrangeMenu(model: model)
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }
             Divider()
         }

@@ -117,16 +117,15 @@ private func first<T: NSView>(_ type: T.Type, in view: NSView, where matches: (T
 /// The pale rounded field in the middle of the toolbar.
 struct SearchField: View {
     @Environment(AppModel.self) private var model
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
 
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 4) {
             Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16)
-            TextField("Search \(model.placeTitle)", text: $model.search)
-                .textFieldStyle(.plain).font(.system(size: 13)).focused($isFocused)
-                .onSubmit { Task { await model.searchServer() } }
-                .onExitCommand { model.search = ""; isFocused = false }
+            PlainTextField(prompt: "Search \(model.placeTitle)", text: $model.search, isFocused: $isFocused, focusRequests: model.searchRequests) {
+                Task { await model.searchServer() }
+            }
             if !model.search.isEmpty {
                 Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)) }
                     .buttonStyle(.plain).foregroundStyle(.tertiary).accessibilityLabel("Clear search")
@@ -136,10 +135,73 @@ struct SearchField: View {
         .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
         .background(isFocused ? .clear : Style.hover, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
-        .onChange(of: model.searchRequests) {
-            // SwiftUI can't move the keyboard into the toolbar: setting isFocused does nothing.
-            guard let window = NSApp.keyWindow, let frame = window.contentView?.superview else { return }
-            window.makeFirstResponder(first(NSTextField.self, in: frame, where: \.isEditable))
+    }
+}
+
+/// An AppKit text field, because SwiftUI's focus state doesn't work inside a toolbar.
+private struct PlainTextField: NSViewRepresentable {
+    let prompt: String
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let focusRequests: Int
+    let submit: () -> Void
+
+    final class Field: NSTextField {
+        var focused: () -> Void = {}
+        override func becomeFirstResponder() -> Bool {
+            let ok = super.becomeFirstResponder()
+            if ok { focused() }
+            return ok
         }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: PlainTextField
+        var requests: Int
+        init(_ parent: PlainTextField) { self.parent = parent; requests = parent.focusRequests }
+
+        func controlTextDidChange(_ n: Notification) {
+            if let f = n.object as? NSTextField { parent.text = f.stringValue }
+        }
+        func controlTextDidEndEditing(_ n: Notification) { parent.isFocused = false }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            switch command {
+            case #selector(NSResponder.cancelOperation(_:)):
+                parent.text = ""
+                control.window?.makeFirstResponder(nil)
+            case #selector(NSResponder.insertNewline(_:)):
+                parent.submit()
+            default: return false
+            }
+            return true
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> Field {
+        let f = Field()
+        f.isBordered = false
+        f.drawsBackground = false
+        f.focusRingType = .none
+        f.font = .systemFont(ofSize: 13)
+        f.lineBreakMode = .byTruncatingTail
+        f.cell?.isScrollable = true
+        f.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        f.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        f.delegate = context.coordinator
+        let coordinator = context.coordinator
+        f.focused = { DispatchQueue.main.async { coordinator.parent.isFocused = true } }
+        return f
+    }
+
+    func updateNSView(_ f: Field, context: Context) {
+        context.coordinator.parent = self
+        if f.stringValue != text { f.stringValue = text }
+        f.placeholderString = prompt
+        f.setAccessibilityLabel(prompt)
+        guard context.coordinator.requests != focusRequests else { return }
+        context.coordinator.requests = focusRequests
+        DispatchQueue.main.async { [weak f] in f?.window?.makeFirstResponder(f) }
     }
 }

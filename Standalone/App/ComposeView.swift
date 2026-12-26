@@ -85,14 +85,15 @@ struct ComposeView: View {
             ToolbarItem(placement: .primaryAction) {
                 HStack(spacing: 1) {
                     if isSending { ProgressView().controlSize(.small).padding(.trailing, 6) }
-                    Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc")
+                    Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc").accessibilityLabel("Show or hide Bcc")
                     Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
-                        .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files")
+                        .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files").accessibilityLabel("Attach files")
                     Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane") }
-                        .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send")
+                        .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send").accessibilityLabel("Send")
                         .disabled(isSending || (d.wrappedValue.to + d.wrappedValue.cc + d.wrappedValue.bcc).trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 .buttonStyle(FlatButtonStyle())
+                .accessibilityElement(children: .contain)
             }
             .sharedBackgroundVisibility(.hidden)
         }

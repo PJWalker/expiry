@@ -135,8 +135,6 @@ struct SearchField: View {
         .padding(.horizontal, 5)
         .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
         .background(isFocused ? .clear : Style.hover, in: .rect(cornerRadius: Style.radius))
-        // Opaque, because the line between the columns runs behind it.
-        .background(Style.content, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
         .onChange(of: model.searchRequests) {
             // SwiftUI can't move the keyboard into the toolbar: setting isFocused does nothing.

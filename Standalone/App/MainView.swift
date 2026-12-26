@@ -14,14 +14,18 @@ struct MainView: View {
         @Bindable var model = model
         GeometryReader { window in
             let top = window.safeAreaInsets.top
+            // In a narrow window the list gives way, so the message stays readable.
+            let widest = min(560, max(260, window.size.width - (model.showsSidebar ? sidebarWidth : 0) - 325))
+            let list = min(listWidth, widest)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     if model.showsSidebar {
                         SidebarView().padding(.top, top).frame(width: sidebarWidth).background(Style.sidebar)
                         ColumnDivider(width: $sidebarWidth, range: 185...320)
                     }
-                    ConversationListView().padding(.top, top).frame(width: listWidth).background(Style.content)
-                    ColumnDivider(width: $listWidth, range: 260...560)
+                    ConversationListView().padding(.top, top).frame(width: list).background(Style.content)
+                    ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
+                        .padding(.top, top)   // or it would run through the toolbar's buttons
                     DetailView().padding(.top, top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
                 }
                 HLine()

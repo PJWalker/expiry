@@ -5,12 +5,12 @@ final class ParsingTests: XCTestCase {
     private func parse(_ s: String) throws -> IMAPResponse { try IMAPParser.parse([UInt8](s.utf8)) }
 
     func testLiteralSpansLines() throws {
-        let raw = [UInt8]("* 1 FETCH (UID 7 BODY[]<0> {12}\r\nab)\r\n\"(\r\n\r\n FLAGS (\\Seen))\r\n* 2 EXISTS\r\n".utf8)
+        let raw = [UInt8]("* 1 FETCH (UID 7 BODY[]<0> {11}\r\nab)\r\n\"(\r\n\r\n FLAGS (\\Seen))\r\n* 2 EXISTS\r\n".utf8)
         let n = try XCTUnwrap(IMAPParser.responseLength(in: raw))
         guard case .data(let v) = try IMAPParser.parse(Array(raw[0..<n])) else { return XCTFail() }
         let m = try XCTUnwrap(IMAPClient.fetched(v))
         XCTAssertEqual(m.uid, 7)
-        XCTAssertEqual(m.body, Data("ab)\r\n\"(\r\n\r\n".utf8).prefix(12))
+        XCTAssertEqual(m.body, Data("ab)\r\n\"(\r\n\r\n".utf8))
         XCTAssertEqual(m.flags, ["\\seen"])
         XCTAssertNil(IMAPParser.responseLength(in: Array(raw[0..<40])))
     }

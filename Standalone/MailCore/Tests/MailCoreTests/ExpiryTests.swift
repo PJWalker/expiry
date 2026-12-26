@@ -5,7 +5,7 @@ struct FakeAssessor: MessageAssessor {
     var unavailableReason: String?
     var result: @Sendable (MessageRecord) throws -> Assessment = { _ in Assessment(category: .fleeting, reason: "test") }
     var obsoleteIndices: [Int] = []
-    func assess(_ m: MessageRecord, text: String) async throws -> Assessment { try result(m) }
+    func assess(_ m: MessageRecord, text: String, facts: [String]) async throws -> Assessment { try result(m) }
     func obsolete(newest: MessageRecord, older: [MessageRecord]) async throws -> (indices: [Int], reason: String) { (obsoleteIndices, "test") }
 }
 
@@ -116,6 +116,29 @@ final class ExpiryTests: XCTestCase {
         store.overrideExpiry([mine], .needsAttention, now: clock.now)
         advance(hours: 48); await e.run()
         XCTAssertTrue(store.message(mine)!.isInInbox)
+    }
+
+    func testBuiltInRulesWorkWithoutTheModelAndGiveWayToTheUser() async {
+        let code = deliver("Your parcel is out for delivery", from: "noreply@example.com")
+        await engine(FakeAssessor(unavailableReason: "off")).run()
+        XCTAssertEqual(store.message(code)?.expiry?.source, .builtIn)
+        XCTAssertEqual(store.message(code)?.expiry?.category, .fleeting)
+        store.setSenderRule("post@example.com", outcome: .keep)
+        let ruled = deliver("Your parcel is out for delivery", from: "post@example.com")
+        await engine().run()
+        XCTAssertEqual(store.message(ruled)?.expiry?.source, .rule)
+        XCTAssertNil(store.message(ruled)?.expiresAt)
+    }
+
+    func testMailFromPeopleTheUserWritesToIsKept() async {
+        let sent = MailboxInfo(path: "Sent", role: .sent)
+        let raw = "From: me@example.com\r\nTo: Sam <Sam@example.org>\r\nSubject: Hi\r\nMessage-ID: <s1@example.com>\r\n\r\nHi"
+        store.insert([FetchedMessage(uid: 900, internalDate: clock.now, size: raw.utf8.count, body: Data(raw.utf8))], accountID: "acct", mailbox: sent)
+        let known = deliver("Hello", from: "sam@example.org"), other = deliver("Hello", from: "kim@example.org")
+        await engine().run()
+        XCTAssertEqual(store.message(known)?.expiry?.category, .needsAttention)
+        XCTAssertEqual(store.message(known)?.expiry?.source, .builtIn)
+        XCTAssertEqual(store.message(other)?.expiry?.source, .model)
     }
 
     func testNewestReplacesOlder() async {

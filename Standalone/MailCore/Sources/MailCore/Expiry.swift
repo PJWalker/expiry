@@ -1,6 +1,6 @@
 import Foundation
 
-/// How long a message matters. Set by the on-device model, a rule, or the user.
+/// How long a message matters. Set by the user, a rule, a built-in rule or the on-device model.
 public struct Expiry: Codable, Hashable, Sendable {
     public enum Category: String, Codable, CaseIterable, Sendable {
         case unassessed      // waiting for the model
@@ -17,7 +17,9 @@ public struct Expiry: Codable, Hashable, Sendable {
             }
         }
     }
-    public enum Source: String, Codable, Sendable { case model, rule, user }
+    public enum Source: String, Codable, Sendable { case model, rule, user
+        case builtIn   // see BuiltInRules
+    }
 
     public var category: Category = .unassessed
     public var source: Source = .model
@@ -52,13 +54,22 @@ public struct Expiry: Codable, Hashable, Sendable {
         }
     }
 
+    mutating func apply(_ a: Assessment, source: Source, received: Date) {
+        set(a.category, source: source, received: received, until: a.until)
+        // A date that has already passed means the message is stale, not urgent.
+        if category == .dated, let at = archiveAt, at < received.addingTimeInterval(Self.fleeting) {
+            set(.fleeting, source: source, received: received)
+        }
+        reason = a.reason
+    }
+
     /// Nothing is archived before the user has had a day to see it, e.g. after the Mac was off for a week.
     public mutating func giveGrace(now: Date) {
         if let a = archiveAt { archiveAt = max(a, now.addingTimeInterval(Self.fleeting)) }
     }
 }
 
-/// A manual override. The first enabled rule that matches decides; no match = the model decides.
+/// A manual override. The first enabled rule that matches decides; no match = the built-in rules, then the model.
 public struct Rule: Codable, Identifiable, Hashable, Sendable {
     public enum Field: String, Codable, CaseIterable, Sendable { case from, to, subject }
     public enum Op: String, Codable, CaseIterable, Sendable {
@@ -154,7 +165,8 @@ public struct AssessmentPostponed: LocalizedError {
 public protocol MessageAssessor: Sendable {
     /// Why no assessment is possible, or nil if it is.
     var unavailableReason: String? { get }
-    func assess(_ m: MessageRecord, text: String) async throws -> Assessment
+    /// - facts: what the app could tell for certain, in plain sentences.
+    func assess(_ m: MessageRecord, text: String, facts: [String]) async throws -> Assessment
     /// Indices into `older` of messages that `newest` makes pointless.
     func obsolete(newest: MessageRecord, older: [MessageRecord]) async throws -> (indices: [Int], reason: String)
 }
@@ -192,9 +204,23 @@ public final class ExpiryEngine: @unchecked Sendable {
 
         let pending = store.messages { $0.isInInbox && $0.expiry?.category == .unassessed }.sorted { $0.received > $1.received }
         var problem: String?
+        let known = pending.isEmpty ? (people: [], conversations: []) : store.writtenTo()
         assessing: for m in pending {
             var e = Expiry()
-            if let rule = store.rules.first(where: { $0.matches(m) }), rule.outcome != .assess {
+            let rule = store.rules.first { $0.matches(m) }
+            var facts: [String] = []
+            // Any rule of the user's, "Let the model decide" included, goes before the built-in ones.
+            if rule == nil {
+                switch BuiltInRules(m, part: store.part(of: m)).judge(
+                    inOwnConversation: known.conversations.contains(m.accountID + "|" + m.threadKey),
+                    isCorrespondent: known.people.contains(m.from.email.lowercased())) {
+                case .decided(let a): e.apply(a, source: .builtIn, received: m.received)
+                case .deferred(let f): facts = f
+                }
+            }
+            if e.category != .unassessed {
+                // A built-in rule was sure. This works without the model, too.
+            } else if let rule, rule.outcome != .assess {
                 switch rule.outcome {
                 case .fleeting: e.set(.fleeting, source: .rule, received: m.received)
                 case .keep: e.set(.needsAttention, source: .rule, received: m.received)
@@ -210,13 +236,7 @@ public final class ExpiryEngine: @unchecked Sendable {
                 continue
             } else {
                 do {
-                    let a = try await assessor.assess(m, text: store.text(of: m))
-                    e.set(a.category, source: .model, received: m.received, until: a.until)
-                    // A date that has already passed means the message is stale, not urgent.
-                    if e.category == .dated, let at = e.archiveAt, at < m.received.addingTimeInterval(Expiry.fleeting) {
-                        e.set(.fleeting, source: .model, received: m.received)
-                    }
-                    e.reason = a.reason
+                    e.apply(try await assessor.assess(m, text: store.text(of: m), facts: facts), source: .model, received: m.received)
                 } catch let e as AssessmentPostponed {
                     problem = e.localizedDescription
                     break assessing
@@ -269,10 +289,10 @@ public final class ExpiryEngine: @unchecked Sendable {
         }
     }
 
-    /// "Never expire", from the user or a rule, holds against newer mail too.
+    /// "Never expire", from the user or any rule, holds against newer mail too.
     private static func mayBeReplaced(_ m: MessageRecord) -> Bool {
         guard let e = m.expiry else { return false }
-        return e.source != .user && !(e.source == .rule && e.category == .needsAttention)
+        return e.source != .user && !([.rule, .builtIn].contains(e.source) && e.category == .needsAttention)
     }
 
     private func archiveExpired() {

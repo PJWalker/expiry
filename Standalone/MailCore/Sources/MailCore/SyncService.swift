@@ -9,6 +9,7 @@ public actor SyncService {
     private let password: @Sendable () throws -> String
     private let makeTransport: MakeTransport
     private var client: IMAPClient?
+    private var idleClient: IMAPClient?
     private let syncLock = AsyncLock()
     private let connectLock = AsyncLock()
     private var cycle = 0
@@ -66,6 +67,39 @@ public actor SyncService {
     public func disconnect() async {
         client?.close()
         client = nil
+        idleClient?.close()
+        idleClient = nil
+    }
+
+    /// Runs `body`, once more on a new connection if the old one turns out to be dead, as after sleep.
+    private func withClient<T>(_ body: (IMAPClient) async throws -> T) async throws -> T {
+        let reused = client.map { !$0.isBroken } ?? false
+        let c = try await connected()
+        do { return try await body(c) } catch {
+            guard reused, c.isBroken, !Task.isCancelled else { throw error }
+            return try await body(try await connected())
+        }
+    }
+
+    /// For tests: cuts the connection without the service noticing.
+    func breakConnection() { client?.close() }
+
+    private func exclusively<T>(_ body: () async throws -> T) async throws -> T {
+        await syncLock.acquire()
+        do {
+            let value = try await body()
+            await syncLock.release()
+            return value
+        } catch {
+            await syncLock.release()
+            throw error
+        }
+    }
+
+    /// If the server renumbered a mailbox, the UIDs we hold may now belong to other messages.
+    private func numbersAreValid(_ c: IMAPClient, _ mailbox: String) async throws -> Bool {
+        guard let known = store.state(account.id).sync[mailbox]?.uidValidity else { return true }
+        return try await c.uidValidity(of: mailbox) == known
     }
 
     // MARK: Sync
@@ -74,23 +108,17 @@ public actor SyncService {
     /// - full: check every folder now, not just the main ones.
     @discardableResult
     public func sync(full: Bool = false) async throws -> [MessageRecord] {
-        await syncLock.acquire()
-        do {
-            let new = try await syncNow(full: full)
-            await syncLock.release()
-            return new
-        } catch {
-            await syncLock.release()
-            throw error
-        }
+        try await exclusively { try await withClient { try await syncNow($0, full: full) } }
     }
 
-    private func syncNow(full: Bool) async throws -> [MessageRecord] {
-        let c = try await connected()
+    private func syncNow(_ c: IMAPClient, full: Bool) async throws -> [MessageRecord] {
         let refused = try await flush(c)
         let everything = full || cycle % 10 == 0
         cycle += 1
         var new: [MessageRecord] = []
+        if c.isGmail, store.state(account.id).path(for: .all) == nil {
+            throw MailError.missing("Gmail is hiding All Mail. In Gmail's settings, under Labels, turn on “Show in IMAP” for All Mail.")
+        }
         for box in mailboxesToSync(everything: everything) {
             do {
                 new += try await syncMailbox(c, box, checkFlags: everything)
@@ -163,7 +191,10 @@ public actor SyncService {
 
     /// Goes back another 90 days in every folder.
     public func loadOlder() async throws {
-        let c = try await connected()
+        try await exclusively { try await withClient { try await loadOlder($0) } }
+    }
+
+    private func loadOlder(_ c: IMAPClient) async throws {
         for box in mailboxesToSync(everything: true) {
             guard var state = store.state(account.id).sync[box.path] else { continue }
             let since = state.since.addingTimeInterval(-Double(Self.initialDays) * 86_400)
@@ -177,27 +208,39 @@ public actor SyncService {
         }
     }
 
-    /// Searches the whole account on the server and downloads what isn't here yet.
-    public func search(_ text: String, limit: Int = 100) async throws {
-        let c = try await connected()
+    /// Searches the whole account on the server and downloads what isn't here yet. Returns the rows that match.
+    @discardableResult
+    public func search(_ text: String, limit: Int = 100) async throws -> Set<String> {
+        try await exclusively { try await withClient { try await search($0, text, limit) } }
+    }
+
+    private func search(_ c: IMAPClient, _ text: String, _ limit: Int) async throws -> Set<String> {
+        var rows = Set<String>()
+        // Some servers refuse CHARSET, so it's sent only when needed.
+        let charset = text.utf8.allSatisfy { $0 < 128 } ? "" : "CHARSET UTF-8 "
         for box in mailboxesToSync(everything: true) {
-            // A literal carries any characters; CHARSET tells the server how to read them.
+            // A literal carries any characters.
             let criteria: [IMAPClient.Part] = c.isGmail
-                ? [.text("CHARSET UTF-8 X-GM-RAW "), .literal(Data(text.utf8))]
-                : [.text("CHARSET UTF-8 TEXT "), .literal(Data(text.utf8))]
+                ? [.text(charset + "X-GM-RAW "), .literal(Data(text.utf8))]
+                : [.text(charset + "TEXT "), .literal(Data(text.utf8))]
             let found = try await c.search(box.path, criteria)
             let known = store.knownUIDs(account.id, box.path)
             _ = try await fetchNew(c, box, Array(found.filter { !known.contains($0) }.sorted(by: >).prefix(limit)))
+            rows.formUnion(store.rows(account.id, box.path, uids: found))
         }
+        return rows
     }
 
     /// Downloads the whole message unless it's here already.
     public func loadBody(_ id: String) async throws -> Data {
         if let d = store.body(of: id) { return d }
-        guard let m = store.message(id) else { throw MailError.missing("The message is no longer available.") }
-        let c = try await connected()
-        guard let data = try await c.fetch(m.mailbox, uids: [m.uid], bodyLimit: nil).first?.body else {
-            throw MailError.missing("The message is no longer on the server.")
+        let data = try await withClient { c in
+            guard let m = store.message(id) else { throw MailError.missing("The message is no longer available.") }
+            guard try await numbersAreValid(c, m.mailbox),
+                  let data = try await c.fetch(m.mailbox, uids: [m.uid], bodyLimit: nil).first?.body else {
+                throw MailError.missing("The message is no longer on the server.")
+            }
+            return data
         }
         store.saveBody(data, of: id)
         return data
@@ -205,10 +248,20 @@ public actor SyncService {
 
     /// Returns when the Inbox changes, on a connection of its own.
     public func waitForInboxChange() async throws {
-        let c = try await newClient()
-        defer { c.close() }
+        // Kept between calls: signing in again after every change would run into servers' limits.
+        let c: IMAPClient
+        if let old = idleClient, !old.isBroken { c = old } else {
+            idleClient?.close()
+            c = try await newClient()
+            idleClient = c
+        }
         guard c.supportsIdle else { throw MailError.missing("IDLE isn't supported.") }
-        try await withTaskCancellationHandler { try await c.waitForChange(in: "INBOX") } onCancel: { c.close() }
+        do {
+            try await withTaskCancellationHandler { try await c.waitForChange(in: "INBOX") } onCancel: { c.close() }
+        } catch let e as URLError where e.code == .timedOut {
+            c.close()   // a quiet Inbox, not a failure: start over with a new connection
+            idleClient = nil
+        }
     }
 
     // MARK: Sending local changes
@@ -218,6 +271,12 @@ public actor SyncService {
         var refused: Error?
         while let first = store.ops(for: account.id).first {
             guard let head = store.message(first.messageRow) else { store.finishOps([first.seq]); continue }
+            guard try await numbersAreValid(c, head.mailbox) else {
+                // Acting on these numbers could hit the wrong mail. Dropping the rows drops their ops too.
+                store.resetMailbox(account.id, head.mailbox)
+                store.updateState(account.id) { $0.sync[head.mailbox] = nil }
+                continue
+            }
             // Neighbouring ops that do the same thing in one mailbox go out as one command.
             var group: [(op: PendingOp, message: MessageRecord)] = []
             var rows = Set<String>()

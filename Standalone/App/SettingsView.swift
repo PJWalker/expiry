@@ -244,6 +244,8 @@ private struct RulesPane: View {
             }.padding(10)
         }
         .onAppear { rules = model.store.rules }
+        // Rules can also change elsewhere, e.g. "Always for this sender" in the main window.
+        .onChange(of: model.revision) { if rules != model.store.rules { rules = model.store.rules } }
         .onChange(of: rules) { if rules != model.store.rules { model.store.rules = rules } }
     }
 }

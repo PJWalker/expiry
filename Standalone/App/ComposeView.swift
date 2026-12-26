@@ -11,6 +11,7 @@ struct ComposeView: View {
     @State private var showsBcc = false
     @State private var isSending = false
     @State private var isSent = false
+    @State private var isClosed = false
     @State private var problem: String?
     @State private var picksFiles = false
     @State private var cursor: TextSelection?
@@ -33,14 +34,16 @@ struct ComposeView: View {
         }
         .onChange(of: hasChanges) { if let draft { model.setUnsent(draft.id, hasChanges) } }
         .onDisappear {
-            guard !isSent, let draft, hasChanges else { return }
+            isClosed = true
+            // While sending, the outcome decides: see send().
+            guard !isSent, !isSending, let draft, hasChanges else { return }
             Task { await model.keep(draft) }
         }
     }
 
     private var hasChanges: Bool {
         guard let d = draft, let o = original else { return false }
-        return d.message != o.message || d.to != o.to || d.cc != o.cc || d.bcc != o.bcc
+        return d.needsSaving || d.message != o.message || d.to != o.to || d.cc != o.cc || d.bcc != o.bcc
     }
 
     private var editor: some View {
@@ -129,6 +132,9 @@ struct ComposeView: View {
             try await model.send(draft)
             isSent = true
             dismiss()
-        } catch { problem = error.localizedDescription }
+        } catch {
+            problem = error.localizedDescription
+            if isClosed { await model.keep(draft) }
+        }
     }
 }

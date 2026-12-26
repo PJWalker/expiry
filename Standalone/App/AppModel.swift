@@ -13,6 +13,7 @@ struct ComposeDraft: Identifiable {
     var bcc = ""
     var replyingTo: String?      // row of the message being answered
     var savedDraft: String?      // row of the draft being edited
+    var needsSaving = false      // an earlier attempt to save it failed
 }
 
 /// A date the user is choosing, for a due date or an expiry.
@@ -55,6 +56,9 @@ final class AppModel {
     var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
     var search = "" { didSet { if search != oldValue { reload() } } }
     private(set) var serverSearch = ""
+    /// What the server found for `serverSearch`. It also looks in text that isn't on this Mac.
+    @ObservationIgnored private var serverFound: Set<String> = []
+    @ObservationIgnored private var expiryAgain = false
     var showsConversations = UserDefaults.standard.object(forKey: "conversations") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsConversations, forKey: "conversations"); selection = []; reload() }
     }
@@ -167,9 +171,13 @@ final class AppModel {
     }
 
     func runExpiry() async {
-        guard !isDemo, !isAssessing else { return }
+        guard !isDemo else { return }
+        if isAssessing { expiryAgain = true; return }
         isAssessing = true
-        problems["expiry"] = await engine.run()
+        repeat {
+            expiryAgain = false
+            problems["expiry"] = await engine.run()
+        } while expiryAgain
         isAssessing = false
         pushChanges()
     }
@@ -210,7 +218,8 @@ final class AppModel {
             let words = search.trimmingCharacters(in: .whitespaces)
             // As in Gmail, a search covers all mail, not just what's on screen.
             let view: MailView = words.isEmpty || place.view == .trash || place.view == .junk ? place.view : .all
-            var list = Conversation.group(all, in: view, accountID: place.accountID, matching: words)
+            var list = Conversation.group(all, in: view, accountID: place.accountID, matching: words,
+                                          including: words == serverSearch ? serverFound : [])
             if !showsConversations {
                 list = list.flatMap { c in
                     c.matching.map { Conversation(id: c.id + "|" + $0.id, accountID: c.accountID, messages: [$0], matching: [$0]) }
@@ -265,8 +274,12 @@ final class AppModel {
         let text = search.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, !isDemo else { return }
         serverSearch = text
+        serverFound = []
         for a in accounts where place?.accountID == nil || place?.accountID == a.id {
-            do { try await services[a.id]?.search(text) } catch { problems[a.id] = error.localizedDescription }
+            do {
+                let rows = try await services[a.id]?.search(text) ?? []
+                if serverSearch == text { serverFound.formUnion(rows); reload() }
+            } catch { problems[a.id] = error.localizedDescription }
         }
     }
 
@@ -535,6 +548,8 @@ final class AppModel {
             unsent.remove(d.id)
             await sync(d.accountID)
         } catch {
+            var d = d
+            d.needsSaving = true
             drafts[d.id] = d
             alert = "“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)"
             unsaved.append(d.id)
@@ -546,6 +561,11 @@ final class AppModel {
     // MARK: Accounts
 
     func add(_ a: Account, password: String) async throws {
+        guard !accounts.contains(where: { $0.username.lowercased() == a.username.lowercased() && $0.imap.host == a.imap.host }) else {
+            throw MailError.missing("This account has already been added.")
+        }
+        var a = a
+        if accounts.contains(where: { $0.label == a.label }) { a.label = a.address.email }
         try await SyncService.verify(a, password: password)
         try Keychain.set(password, for: a.id)
         store.saveAccount(a)

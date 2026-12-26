@@ -26,6 +26,7 @@ struct MainView: View {
             if model.accounts.isEmpty { showsAddAccount = true }
         }
         .onChange(of: undoManager) { model.undoManager = undoManager }
+        .focusedSceneValue(\.isMailWindow, true)
         .onOpenURL(perform: compose)
         .sheet(isPresented: $showsAddAccount) { AddAccountView() }
         .sheet(item: $model.datePrompt) { DatePromptView(prompt: $0) }

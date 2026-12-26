@@ -16,7 +16,7 @@ New Inbox mail is judged on the Mac by Apple's on-device model:
 - A newer message can replace older ones from the same sender, such as delivery updates.
 - You can override any message (toolbar, Message menu or right-click), any sender, or anything a rule matches. Decisions are logged in Settings.
 - Mail that was in the Inbox before you added the account is left alone until you choose Settings > Expiry > Assess Existing Inbox.
-- Expiry gives at least 24 hours after the app first sees a message. The exception is mail replaced by a newer message, which goes at once.
+- A message stays at least 24 hours after the app first assesses it. The exception is mail replaced by a newer message, which goes at once, unless it was there before you added the account.
 - It runs only while the app is open. Closing the window is fine; quitting isn't.
 
 ## Accounts
@@ -29,7 +29,7 @@ Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add se
 Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
-⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete, ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.
 

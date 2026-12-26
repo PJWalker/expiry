@@ -130,6 +130,69 @@ final class ExpiryTests: XCTestCase {
         XCTAssertTrue(store.message(other)!.isInInbox)
     }
 
+    func testNeverExpireRuleHoldsAgainstNewerMail() async {
+        store.setSenderRule("shop@example.com", outcome: .keep)
+        let old = deliver("One", hoursAgo: 0.5)
+        deliver("Two")
+        await engine(FakeAssessor(obsoleteIndices: [0])).run()
+        XCTAssertTrue(store.message(old)!.isInInbox)
+    }
+
+    func testReplacedOldMailStillGetsItsDay() async {
+        let old = deliver("One", hoursAgo: 72)
+        deliver("Two", hoursAgo: 71)
+        let e = engine(FakeAssessor(obsoleteIndices: [0]))
+        e.assessExisting(since: nil)
+        await e.run()
+        XCTAssertTrue(store.message(old)!.isInInbox)
+        advance(hours: 25); await e.run()
+        XCTAssertFalse(store.message(old)!.isInInbox)
+    }
+
+    func testMailSeenLateStaysAFullDay() async {
+        let id = deliver(hoursAgo: 0.9)
+        advance(hours: 22.9)   // the app wasn't running
+        let e = engine()
+        await e.run()
+        advance(hours: 5); await e.run()
+        XCTAssertTrue(store.message(id)!.isInInbox)
+        advance(hours: 20); await e.run()
+        XCTAssertFalse(store.message(id)!.isInInbox)
+    }
+
+    func testBusyModelIsAskedAgain() async {
+        let id = deliver()
+        let problem = await engine(FakeAssessor(result: { _ in throw AssessmentPostponed("busy") })).run()
+        XCTAssertEqual(problem, "busy")
+        XCTAssertEqual(store.message(id)?.expiry?.category, .unassessed)
+        await engine().run()
+        XCTAssertEqual(store.message(id)?.expiry?.category, .fleeting)
+    }
+
+    func testMovedBackElsewhereKeeps() async {
+        let all = MailboxInfo(path: "[Gmail]/All Mail", role: .all)
+        store.updateState("acct") { $0.isGmail = true; $0.mailboxes = [all] }
+        let raw = "From: a@example.com\r\nSubject: S\r\nMessage-ID: <g@example.com>\r\n\r\nx"
+        var f = FetchedMessage(uid: 500, internalDate: clock.now, size: raw.utf8.count, body: Data(raw.utf8))
+        f.gmailLabels = ["\\Inbox"]
+        let id = store.insert([f], accountID: "acct", mailbox: all)[0].id
+        let e = engine()
+        await e.run(); advance(hours: 25); await e.run()
+        XCTAssertFalse(store.message(id)!.isInInbox)
+        store.finishOps(store.ops(for: "acct").map(\.seq))
+        store.applyFlags([f], asked: [500], accountID: "acct", mailbox: all)
+        advance(hours: 100); await e.run()
+        XCTAssertTrue(store.message(id)!.isInInbox)
+    }
+
+    func testNothingIsStoredForARemovedAccount() {
+        store.removeAccount("acct")
+        store.updateState("acct") { $0.isGmail = true }
+        let raw = "Subject: late\r\n\r\nx"
+        XCTAssertTrue(store.insert([FetchedMessage(uid: 1, body: Data(raw.utf8))], accountID: "acct", mailbox: inbox).isEmpty)
+        XCTAssertFalse(store.state("acct").isGmail)
+    }
+
     func testMovingBackToInboxKeeps() async {
         let id = deliver()
         let e = engine()

@@ -48,6 +48,7 @@ public final class IMAPClient: @unchecked Sendable {
     private var buffer: [UInt8] = []
     private var nextTag = 0
     private var selected: String?
+    private var selectedStatus = MailboxStatus()
     public private(set) var capabilities: Set<String> = []
     /// Set after any transport or parse failure: the stream can't be trusted any more.
     public private(set) var isBroken = false
@@ -161,6 +162,11 @@ public final class IMAPClient: @unchecked Sendable {
         try await locked { try await self.select(mailbox) }
     }
 
+    /// UIDs are only meaningful together with this number.
+    public func uidValidity(of mailbox: String) async throws -> UInt32 {
+        try await inMailbox(mailbox) { self.selectedStatus.uidValidity }
+    }
+
     private func select(_ mailbox: String) async throws -> MailboxStatus {
         selected = nil
         let condstore = capabilities.contains("CONDSTORE") ? " (CONDSTORE)" : ""
@@ -178,6 +184,7 @@ public final class IMAPClient: @unchecked Sendable {
             }
         }
         selected = mailbox
+        selectedStatus = s
         return s
     }
 

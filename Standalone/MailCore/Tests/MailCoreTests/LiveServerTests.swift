@@ -89,6 +89,30 @@ final class LiveServerTests: XCTestCase {
 
         // Server search with non-ASCII text and characters that need care.
         try await service.search("Første \"quoted\\")
+        // A match in text beyond the preview is found and reported.
+        let long = "From: a@example.com\r\nSubject: Long\r\nMessage-ID: <5@example.com>\r\n\r\n" + String(repeating: "filler text\r\n", count: 4000) + "needle\r\n"
+        try await other.append(Data(long.utf8), to: store.state(a.id).path(for: .archive)!, flags: [])
+        let rows = try await service.search("needle")
+        XCTAssertEqual(rows.compactMap { store.message($0)?.subject }, ["Long"])
+        XCTAssertEqual(Conversation.group(store.allMessages(), in: .all, accountID: nil, matching: "needle", including: rows).count, 1)
+
+        // A dropped connection is replaced without an error.
+        await service.breakConnection()
+        try await service.sync()
+
+        // Older mail can be loaded while a sync runs.
+        async let older: Void = service.loadOlder()
+        async let current = service.sync()
+        _ = try await (older, current)
+        let since = try XCTUnwrap(store.state(a.id).sync["INBOX"]?.since)
+        XCTAssertLessThan(since, Date().addingTimeInterval(-179 * 86_400))
+
+        // After the server renumbers a mailbox, a waiting change isn't applied to whatever has the number now.
+        let safe = try XCTUnwrap(store.allMessages().first { $0.isInInbox })
+        store.trash([safe.id])
+        store.updateState(a.id) { $0.sync["INBOX"]?.uidValidity += 1 }
+        try await service.sync()
+        XCTAssertEqual(store.allMessages().filter(\.isInInbox).count, 2)
         await other.logout()
         await service.disconnect()
     }

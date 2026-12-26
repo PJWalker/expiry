@@ -110,6 +110,7 @@ public final class MailStore: @unchecked Sendable {
 
     public func updateState(_ accountID: String, _ change: (inout AccountState) -> Void) {
         let didChange = sync { () -> Bool in
+            guard _accounts.contains(where: { $0.id == accountID }) else { return false }
             let old = states[accountID] ?? AccountState()
             var new = old
             change(&new)
@@ -196,11 +197,17 @@ public final class MailStore: @unchecked Sendable {
         sync { Set(byID.values.lazy.filter { $0.accountID == accountID && $0.mailbox == mailbox }.map(\.uid)) }
     }
 
+    public func rows(_ accountID: String, _ mailbox: String, uids: [UInt32]) -> [String] {
+        sync { uids.compactMap { byLocation["\(accountID)|\(mailbox)|\($0)"] } }
+    }
+
     /// Adds newly fetched messages. Returns the ones that weren't known.
     @discardableResult
     public func insert(_ fetched: [FetchedMessage], accountID: String, mailbox: MailboxInfo) -> [MessageRecord] {
         let added = sync { () -> [MessageRecord] in
             var added: [MessageRecord] = []
+            // The account may have been removed while this was on its way.
+            guard _accounts.contains(where: { $0.id == accountID }) else { return [] }
             db.transaction {
                 for f in fetched where !f.flags.contains("\\deleted") {
                     guard let raw = f.body, byLocation["\(accountID)|\(mailbox.path)|\(f.uid)"] == nil else { continue }
@@ -285,7 +292,14 @@ public final class MailStore: @unchecked Sendable {
                     m.flagged = f.flags.contains("\\flagged")
                     m.answered = f.flags.contains("\\answered")
                     if mailbox.role != .all || f.gmailLabels != nil { m.labels = Self.labels(f, mailbox) }
-                    if m.isInInbox { m.expiredAt = nil }
+                    if m.isInInbox {
+                        // Moved back with another app: as much a decision to keep it as doing so here.
+                        if !old.isInInbox, old.expiredAt != nil {
+                            m.expiry?.set(.needsAttention, source: .user, received: m.received)
+                            m.expiry?.reason = nil
+                        }
+                        m.expiredAt = nil
+                    }
                     if old.isHandled, !m.isHandled { m.expiry?.giveGrace(now: Date()) }
                     if m != old { save(m, replacing: old); any = true }
                 }

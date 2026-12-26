@@ -45,6 +45,19 @@ struct OnDeviceAssessor: MessageAssessor {
         }
     }
 
+    /// Tells "not now" (busy, or the model is being updated) from "never for this message".
+    private static func answer<T>(_ ask: () async throws -> T) async throws -> T {
+        do { return try await ask() } catch let e as LanguageModelSession.GenerationError {
+            switch e {
+            case .rateLimited, .assetsUnavailable, .concurrentRequests:
+                throw AssessmentPostponed("Apple's on-device model is busy. New mail will be assessed later.")
+            default: throw e
+            }
+        } catch is CancellationError {
+            throw AssessmentPostponed("Assessing was interrupted.")
+        }
+    }
+
     /// Dates are the user's calendar days, so both directions use the local time zone.
     private static func dayFormatter() -> DateFormatter {
         let f = DateFormatter()
@@ -68,7 +81,7 @@ struct OnDeviceAssessor: MessageAssessor {
 
         \(text)
         """
-        let a = try await session.respond(to: prompt, generating: GeneratedAssessment.self).content
+        let a = try await Self.answer { try await session.respond(to: prompt, generating: GeneratedAssessment.self).content }
         return switch a.kind {
         case .fleeting: Assessment(category: .fleeting, reason: a.reason)
         case .needsAttention: Assessment(category: .needsAttention, reason: a.reason)
@@ -91,7 +104,7 @@ struct OnDeviceAssessor: MessageAssessor {
         }
         var prompt = "NEWEST from \(newest.from.full):\n\(brief(newest))\n\nOLDER:\n"
         for (i, m) in older.enumerated() { prompt += "[\(i + 1)] \(brief(m))\n\n" }
-        let a = try await session.respond(to: prompt, generating: GeneratedObsolescence.self).content
+        let a = try await Self.answer { try await session.respond(to: prompt, generating: GeneratedObsolescence.self).content }
         return (Set(a.obsolete).map { $0 - 1 }.filter(older.indices.contains).sorted(), a.reason)
     }
 }

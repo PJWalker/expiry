@@ -33,6 +33,9 @@ struct ExpiryApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
 
+    /// Expiry only runs while the app does, so closing the window mustn't quit it.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let n = model?.unsent.count, n > 0 else { return .terminateNow }
         let a = NSAlert()
@@ -44,10 +47,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+extension FocusedValues {
+    /// Set while the main window is in front. Its commands mustn't act on mail behind a message being written.
+    @Entry var isMailWindow: Bool?
+}
+
 /// Menus and shortcuts follow Mail.
 struct MailCommands: Commands {
     @Bindable var model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @FocusedValue(\.isMailWindow) private var isMailWindow
 
     private func compose(_ draft: ComposeDraft?) {
         if let draft { openWindow(id: "compose", value: model.open(draft)) }
@@ -72,7 +81,7 @@ struct MailCommands: Commands {
             }
         }
         CommandMenu("Message") {
-            let none = model.selected.isEmpty
+            let none = model.selected.isEmpty || isMailWindow != true
             Button("Reply") { compose(model.reply(all: false)) }.keyboardShortcut("r").disabled(none)
             Button("Reply All") { compose(model.reply(all: true)) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(none)
             Button("Forward") { Task { compose(await model.forward()) } }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(none)
@@ -86,7 +95,8 @@ struct MailCommands: Commands {
             Divider()
             Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.command, .control]).disabled(none)
             Button("Move to Inbox") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
-            Button("Delete") { model.trash() }.keyboardShortcut(.delete, modifiers: .command).disabled(none)
+            // No ⌘⌫ here: while typing in the search field it means "delete to the start of the line".
+            Button("Delete") { model.trash() }.disabled(none)
             Divider()
             Menu("Expiry") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none)
             Menu("Due Date") { DueMenu(conversations: model.selected).environment(model) }.disabled(none)

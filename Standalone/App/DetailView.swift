@@ -73,7 +73,7 @@ struct ConversationView: View {
                 .padding(16)
             }
             .onAppear {
-                // As in Gmail, only the newest message (and unread ones) start out open.
+                // As in Gmail, only the newest message starts out open.
                 opened = [conversation.latest.id]
                 if conversation.messages.count > 1 { scroll.scrollTo(conversation.latest.id, anchor: .top) }
             }

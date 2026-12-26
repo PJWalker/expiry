@@ -218,7 +218,8 @@ public struct Conversation: Identifiable, Hashable, Sendable {
         return names.joined(separator: ", ")
     }
 
-    public static func group(_ all: [MessageRecord], in view: MailView, accountID: String?, matching search: String = "") -> [Conversation] {
+    public static func group(_ all: [MessageRecord], in view: MailView, accountID: String?, matching search: String = "",
+                             including found: Set<String> = []) -> [Conversation] {
         let words = search.lowercased().split(separator: " ").map(String.init)
         var threads: [String: [MessageRecord]] = [:]
         var hits: [String: [MessageRecord]] = [:]
@@ -229,7 +230,7 @@ public struct Conversation: Identifiable, Hashable, Sendable {
             let key = m.accountID + "|" + m.threadKey
             threads[key, default: []].append(m)
             guard view.contains(m) else { continue }
-            if !words.isEmpty {
+            if !words.isEmpty, !found.contains(m.id) {
                 let hay = "\(m.subject) \(m.from.name) \(m.from.email) \(m.to.map(\.full).joined(separator: " ")) \(m.snippet)".lowercased()
                 guard words.allSatisfy(hay.contains) else { continue }
             }

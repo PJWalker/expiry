@@ -54,7 +54,7 @@ public struct Expiry: Codable, Hashable, Sendable {
 
     /// Nothing is archived before the user has had a day to see it, e.g. after the Mac was off for a week.
     public mutating func giveGrace(now: Date) {
-        if let a = archiveAt, a < now { archiveAt = now.addingTimeInterval(Self.fleeting) }
+        if let a = archiveAt { archiveAt = max(a, now.addingTimeInterval(Self.fleeting)) }
     }
 }
 
@@ -144,6 +144,12 @@ public struct Assessment: Sendable {
     }
 }
 
+/// The assessor can't answer right now. The message stays unassessed and is tried again later.
+public struct AssessmentPostponed: LocalizedError {
+    public var errorDescription: String?
+    public init(_ reason: String) { errorDescription = reason }
+}
+
 /// Judges messages. The app uses Apple's on-device model; tests use a stand-in.
 public protocol MessageAssessor: Sendable {
     /// Why no assessment is possible, or nil if it is.
@@ -186,7 +192,7 @@ public final class ExpiryEngine: @unchecked Sendable {
 
         let pending = store.messages { $0.isInInbox && $0.expiry?.category == .unassessed }.sorted { $0.received > $1.received }
         var problem: String?
-        for m in pending {
+        assessing: for m in pending {
             var e = Expiry()
             if let rule = store.rules.first(where: { $0.matches(m) }), rule.outcome != .assess {
                 switch rule.outcome {
@@ -211,6 +217,9 @@ public final class ExpiryEngine: @unchecked Sendable {
                         e.set(.fleeting, source: .model, received: m.received)
                     }
                     e.reason = a.reason
+                } catch let e as AssessmentPostponed {
+                    problem = e.localizedDescription
+                    break assessing
                 } catch {
                     // One unreadable message mustn't be retried for ever, or block the others.
                     problem = "Couldn't assess “\(m.subject)”: \(error.localizedDescription)"
@@ -234,7 +243,7 @@ public final class ExpiryEngine: @unchecked Sendable {
             let sorted = group.sorted { $0.received > $1.received }
             let newest = sorted[0]
             guard newest.expiry?.supersedeChecked == false else { continue }
-            let older = Array(sorted.dropFirst().filter { $0.expiry?.source != .user }.prefix(8))
+            let older = Array(sorted.dropFirst().filter { Self.mayBeReplaced($0) }.prefix(8))
             let setting = store.rules.first { $0.enabled && $0.sender == newest.from.email.lowercased() }?.supersede ?? .assess
             var obsolete: [MessageRecord] = [], why = ""
             switch setting {
@@ -246,16 +255,24 @@ public final class ExpiryEngine: @unchecked Sendable {
                 obsolete = r.indices.filter(older.indices.contains).map { older[$0] }
                 why = r.reason
             }
-            let at = now()
+            let addedAt = store.accounts.first { $0.id == newest.accountID }?.addedAt ?? .distantPast
             for m in obsolete {
-                store.update(where: { $0.id == m.id && !$0.isHandled && $0.expiry?.source != .user }) {
+                // Mail from before the account was added goes only after the promised day.
+                let at = m.received < addedAt ? min(m.expiry?.archiveAt ?? .distantFuture, now().addingTimeInterval(Expiry.fleeting)) : now()
+                store.update(where: { $0.id == m.id && !$0.isHandled && Self.mayBeReplaced($0) }) {
                     $0.expiry?.archiveAt = at
                     $0.expiry?.reason = "Replaced by “\(newest.subject)”. \(why)"
                 }
-                if let saved = store.message(m.id) { store.log(.superseded, saved, detail: saved.expiry?.reason, at: at) }
+                if let saved = store.message(m.id) { store.log(.superseded, saved, detail: saved.expiry?.reason, at: now()) }
             }
             store.update(where: { $0.id == newest.id }) { $0.expiry?.supersedeChecked = true }
         }
+    }
+
+    /// "Never expire", from the user or a rule, holds against newer mail too.
+    private static func mayBeReplaced(_ m: MessageRecord) -> Bool {
+        guard let e = m.expiry else { return false }
+        return e.source != .user && !(e.source == .rule && e.category == .needsAttention)
     }
 
     private func archiveExpired() {

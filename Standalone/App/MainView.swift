@@ -347,7 +347,7 @@ struct GroupHeading: View {
             Button(action: toggle) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
-                    .frame(width: 24, height: 16).contentShape(.rect)
+                    .frame(width: 20, height: 16).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isOpen ? "Fold \(group.title)" : "Unfold \(group.title)")

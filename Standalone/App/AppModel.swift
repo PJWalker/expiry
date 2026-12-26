@@ -529,7 +529,8 @@ final class AppModel {
 
     /// The message a reply answers: the newest one that isn't a draft.
     private func target(_ m: MessageRecord?) -> MessageRecord? {
-        m ?? selected.first.flatMap { c in c.messages.last { !$0.labels.contains(Label.drafts) } ?? c.messages.last }
+        // With several selected, there is no telling which one is meant.
+        m ?? (selected.count == 1 ? selected.first : nil).flatMap { c in c.messages.last { !$0.labels.contains(Label.drafts) } ?? c.messages.last }
     }
 
     func reply(to message: MessageRecord? = nil, all: Bool) -> ComposeDraft? {

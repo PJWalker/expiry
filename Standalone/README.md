@@ -29,7 +29,9 @@ Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add se
 Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
-⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search, ⌃⌘S sidebar. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+
+The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest. Click a group's heading to fold it, or right-click it to act on the whole group.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.
 

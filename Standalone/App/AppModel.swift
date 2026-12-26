@@ -44,7 +44,16 @@ final class AppModel {
 
     // Shown by the views
     private(set) var accounts: [Account] = []
+    /// In the order shown. `conversations` is the same, without the groups.
+    private(set) var groups: [ConversationGroup] = []
     private(set) var conversations: [Conversation] = []
+    private(set) var collapsedGroups: Set<String> = []
+    var grouping = UserDefaults.standard.string(forKey: "grouping").flatMap(ListGrouping.init(rawValue:)) ?? .sender {
+        didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "grouping"); collapsedGroups = []; reload() }
+    }
+    var sort = UserDefaults.standard.string(forKey: "sort").flatMap(ListSort.init(rawValue:)) ?? .newest {
+        didSet { UserDefaults.standard.set(sort.rawValue, forKey: "sort"); reload() }
+    }
     private(set) var counts: [Place: Int] = [:]
     private(set) var revision = 0
     private(set) var syncing: Set<String> = []
@@ -228,10 +237,13 @@ final class AppModel {
             if !showsConversations {
                 list = list.flatMap { c in
                     c.matching.map { Conversation(id: c.id + "|" + $0.id, accountID: c.accountID, messages: [$0], matching: [$0]) }
-                }.sorted { $0.latest.received > $1.latest.received }
+                }
             }
-            conversations = list
+            groups = Arrangement(grouping: grouping, sort: sort, view: place.view, own: ownAddresses,
+                                 accountNames: Dictionary(accounts.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })).groups(list)
+            conversations = groups.flatMap(\.conversations)
         } else {
+            groups = []
             conversations = []
         }
         let ids = Set(conversations.map(\.id))
@@ -260,6 +272,11 @@ final class AppModel {
         guard let p = place else { return "Mail" }
         return p.accountID == nil && p.view == .inbox ? "All Inboxes" : p.view.title
     }
+
+    func toggleGroup(_ id: String) { if collapsedGroups.remove(id) == nil { collapsedGroups.insert(id) } }
+
+    /// What the list shows: collapsed groups leave out their conversations.
+    private var visible: [Conversation] { groups.filter { !collapsedGroups.contains($0.id) }.flatMap(\.conversations) }
 
     func select(_ p: Place) { search = ""; place = p }
 
@@ -336,8 +353,9 @@ final class AppModel {
         let ids = Set(cs.map(\.id))
         let wasSelected = !selection.isDisjoint(with: ids)
         var next: String?
-        if wasSelected, let last = conversations.lastIndex(where: { ids.contains($0.id) }) {
-            next = conversations[(last + 1)...].first?.id ?? conversations[..<last].last { !ids.contains($0.id) }?.id
+        let shown = visible
+        if wasSelected, let last = shown.lastIndex(where: { ids.contains($0.id) }) {
+            next = shown[(last + 1)...].first?.id ?? shown[..<last].last { !ids.contains($0.id) }?.id
         }
         action()
         guard wasSelected, conversations.allSatisfy({ !ids.contains($0.id) }) else { return }

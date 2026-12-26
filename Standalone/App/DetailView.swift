@@ -35,6 +35,7 @@ struct MailToolbar: ToolbarContent {
             .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .primaryAction) {
             HStack(spacing: 8) {
+                FlatMenu(title: "Group and sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) }
                 HStack(spacing: 1) {
                     button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox)
                     button("Delete", "trash") { model.trash() }.disabled(none)

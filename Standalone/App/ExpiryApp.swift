@@ -86,6 +86,7 @@ struct MailCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .option])
         }
         CommandGroup(after: .toolbar) {
+            ArrangeMenu(model: model)
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }
             Divider()
         }

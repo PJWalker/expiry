@@ -51,6 +51,11 @@ final class AppModel {
     private(set) var problems: [String: String] = [:]     // account id, or "expiry"
     private(set) var isAssessing = false
     var alert: String?
+    /// Goes up when the search field should take the keyboard.
+    var searchRequests = 0
+    var showsSidebar = UserDefaults.standard.object(forKey: "sidebar") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsSidebar, forKey: "sidebar") }
+    }
     var datePrompt: DatePrompt?
     var place: Place? = Place(accountID: nil, view: .inbox) { didSet { if place != oldValue { selection = []; serverSearch = ""; reload() } } }
     var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
@@ -249,6 +254,11 @@ final class AppModel {
         let unread = counts[Place(accountID: nil, view: .inbox)] ?? 0
         NSApplication.shared.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
         revision += 1
+    }
+
+    var placeTitle: String {
+        guard let p = place else { return "Mail" }
+        return p.accountID == nil && p.view == .inbox ? "All Inboxes" : p.view.title
     }
 
     func select(_ p: Place) { search = ""; place = p }

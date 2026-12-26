@@ -1,26 +1,37 @@
 import MailCore
 import SwiftUI
 
-/// Mail's three columns: mailboxes, message list, message.
+/// Mail's three columns, drawn flat: the sidebar runs up to the top of the window beside one slim toolbar.
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openWindow) private var openWindow
     @State private var showsAddAccount = false
+    @AppStorage("sidebarWidth") private var sidebarWidth = 190.0
+    @AppStorage("listWidth") private var listWidth = 330.0
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView {
-            SidebarView(showsAddAccount: $showsAddAccount)
-                .navigationSplitViewColumnWidth(min: 170, ideal: 210, max: 320)
-        } content: {
-            ConversationListView()
-                .navigationSplitViewColumnWidth(min: 280, ideal: 350, max: 560)
-        } detail: {
-            DetailView()
+        GeometryReader { window in
+            let top = window.safeAreaInsets.top
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if model.showsSidebar {
+                        SidebarView().padding(.top, top).frame(width: sidebarWidth).background(Style.sidebar)
+                        ColumnDivider(width: $sidebarWidth, range: 185...320)
+                    }
+                    ConversationListView().padding(.top, top).frame(width: listWidth).background(Style.content)
+                    ColumnDivider(width: $listWidth, range: 260...560)
+                    DetailView().padding(.top, top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                }
+                HLine()
+                StatusBar(showsAddAccount: $showsAddAccount)
+            }
+            .ignoresSafeArea(.container, edges: .top)
         }
-        .searchable(text: $model.search, placement: .toolbar, prompt: "Search")
-        .onSubmit(of: .search) { Task { await model.searchServer() } }
+        .navigationTitle(model.placeTitle)
+        .toolbar { MailToolbar() }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear {
             model.undoManager = undoManager
             if model.accounts.isEmpty { showsAddAccount = true }
@@ -53,88 +64,183 @@ struct MainView: View {
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
-    @Binding var showsAddAccount: Bool
     @AppStorage("collapsedAccounts") private var collapsed = ""
+    @FocusState private var isFocused: Bool
+
+    private struct Group: Identifiable {
+        var id: String
+        var title: String
+        var places: [AppModel.Place]
+    }
+
+    private var groups: [Group] {
+        func places(_ account: String?, _ views: [MailView]) -> [AppModel.Place] { views.map { .init(accountID: account, view: $0) } }
+        return [Group(id: "favorites", title: "Favorites", places: places(nil, [.inbox, .flagged, .due, .drafts, .sent])),
+                Group(id: "expiry", title: "Expiry", places: places(nil, [.expiring, .expired]))]
+            + model.accounts.map { a in
+                Group(id: a.id, title: a.label, places: places(a.id, [.inbox, .drafts, .sent, .all, .junk, .trash] + model.labels(of: a.id).map(MailView.label)))
+            }
+    }
 
     var body: some View {
-        @Bindable var model = model
-        List(selection: $model.place) {
-            Section("Favorites") {
-                ForEach([MailView.inbox, .flagged, .due, .drafts, .sent], id: \.self) { row(nil, $0) }
-            }
-            Section("Expiry") {
-                row(nil, .expiring)
-                row(nil, .expired)
-            }
-            ForEach(model.accounts) { a in
-                Section(a.label, isExpanded: expanded(a.id)) {
-                    ForEach([MailView.inbox, .drafts, .sent, .all, .junk, .trash], id: \.self) { row(a.id, $0) }
-                    let labels = model.labels(of: a.id)
-                    if !labels.isEmpty {
-                        // Nested labels are indented under their parent, as in Gmail.
-                        ForEach(labels, id: \.self) { row(a.id, .label($0)) }
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { g in
+                        SidebarHeading(title: g.title, isOpen: isOpen(g.id)) { toggle(g.id) }
+                        if isOpen(g.id) {
+                            ForEach(g.places, id: \.self) { p in
+                                SidebarRow(place: p, isSelected: model.place == p, isFocused: isFocused) {
+                                    model.select(p)
+                                    isFocused = true
+                                }
+                                .id(p)
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, 8).padding(.bottom, 8)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .focusable().focusEffectDisabled().focused($isFocused)
+            .onMoveCommand { direction in
+                let all = groups.filter { isOpen($0.id) }.flatMap(\.places)
+                guard direction == .up || direction == .down else { return }
+                let i = all.firstIndex { $0 == model.place }.map { $0 + (direction == .up ? -1 : 1) } ?? 0
+                guard all.indices.contains(i) else { return }
+                model.select(all[i])
+                scroll.scrollTo(all[i])
             }
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom) { status }
     }
 
-    private func expanded(_ id: String) -> Binding<Bool> {
-        Binding(get: { !collapsed.contains(id) },
-                set: { collapsed = $0 ? collapsed.replacingOccurrences(of: id, with: "") : collapsed + id })
-    }
+    private func isOpen(_ id: String) -> Bool { !collapsed.contains(id) }
+    private func toggle(_ id: String) { collapsed = isOpen(id) ? collapsed + id : collapsed.replacingOccurrences(of: id, with: "") }
+}
 
-    private func row(_ account: String?, _ view: MailView) -> some View {
-        let place = AppModel.Place(accountID: account, view: view)
-        var title = view.title, depth = 0
-        if case .label(let l) = view {
+private struct SidebarHeading: View {
+    let title: String
+    let isOpen: Bool
+    let toggle: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack {
+                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary).lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0)).opacity(isHovered || !isOpen ? 1 : 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 19).padding(.top, 9)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(title).accessibilityValue(isOpen ? "Expanded" : "Collapsed").accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct SidebarRow: View {
+    @Environment(AppModel.self) private var model
+    let place: AppModel.Place
+    let isSelected: Bool
+    let isFocused: Bool
+    let select: () -> Void
+    @State private var isTarget = false
+
+    var body: some View {
+        var title = place.view.title, depth = 0
+        if case .label(let l) = place.view {
+            // Nested labels are indented under their parent, as in Gmail.
             let parts = l.split(separator: "/")
             title = parts.last.map(String.init) ?? l
             depth = max(0, parts.count - 1)
         }
-        if account == nil, view == .inbox { title = "All Inboxes" }
-        return Label(title, systemImage: view.icon)
-            .padding(.leading, CGFloat(depth) * 12)
-            .badge(model.counts[place] ?? 0)
-            .tag(place)
-            .help(view.title)
-            .dropDestination(for: String.self) { ids, _ in _ = model.drop(ids, on: place) }
+        if place.accountID == nil, place.view == .inbox { title = "All Inboxes" }
+        let count = model.counts[place] ?? 0
+        return Button(action: select) {
+            HStack(spacing: 6) {
+                Image(systemName: place.view.icon).font(.system(size: 13)).frame(width: 18)
+                Text(title).font(.system(size: 13)).lineLimit(1)
+                Spacer(minLength: 4)
+                if count > 0 { Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.secondary) }
+            }
+            .padding(.leading, 8 + CGFloat(depth) * 12).padding(.trailing, 8)
+            .frame(height: Style.sidebarRow)
+            .background(isTarget ? Style.selection.opacity(0.25) : isSelected ? Style.on : .clear, in: .rect(cornerRadius: Style.radius))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .help(place.view.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .dropDestination(for: String.self) { ids, _ in model.drop(ids, on: place) } isTargeted: { isTarget = $0 }
+    }
+}
+
+/// One thin line across the window: problems and progress on the left, the count in the middle.
+struct StatusBar: View {
+    @Environment(AppModel.self) private var model
+    @Binding var showsAddAccount: Bool
+
+    var body: some View {
+        ZStack {
+            Text(count)
+            HStack(spacing: 8) {
+                if model.accounts.isEmpty {
+                    Button("Add Account…") { showsAddAccount = true }.buttonStyle(.link)
+                } else if let p = problem {
+                    Label(p, systemImage: "exclamationmark.triangle").lineLimit(1).help(allProblems)
+                        .frame(maxWidth: 380, alignment: .leading)
+                } else if !model.syncing.isEmpty { Text("Checking for mail…") }
+                else if model.isAssessing { Text("Assessing new mail…") }
+                Spacer()
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .frame(height: Style.statusBar)
+        .background(Style.content)
     }
 
-    @ViewBuilder private var status: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if model.accounts.isEmpty {
-                Button("Add Account…") { showsAddAccount = true }
-            }
-            ForEach(model.problems.sorted { $0.key < $1.key }, id: \.key) { key, text in
-                let name = model.accounts.first { $0.id == key }?.label
-                Label(name.map { "\($0): \(text)" } ?? text, systemImage: "exclamationmark.triangle")
-                    .lineLimit(3).help(text)
-            }
-            if !model.syncing.isEmpty { Text("Checking for mail…") }
-            else if model.isAssessing { Text("Assessing new mail…") }
+    private var problems: [String] {
+        model.problems.sorted { $0.key < $1.key }.map { key, text in
+            model.accounts.first { $0.id == key }.map { "\($0.label): \(text)" } ?? text
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.vertical, 8)
+    }
+    private var problem: String? { problems.first }
+    private var allProblems: String { problems.joined(separator: "\n") }
+
+    private var count: String {
+        let n = model.conversations.count, unread = model.conversations.filter(\.isUnread).count
+        if model.selection.count > 1 { return "\(model.selection.count) of \(n) selected" }
+        return "\(n) \(n == 1 ? "conversation" : "conversations")" + (unread == 0 ? "" : ", \(unread) unread")
     }
 }
 
 struct ConversationListView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.controlActiveState) private var activeState
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         @Bindable var model = model
         ScrollViewReader { scroll in
             List(selection: $model.selection) {
                 ForEach(model.conversations) { c in
-                    ConversationRow(conversation: c)
+                    let isSelected = model.selection.contains(c.id)
+                    let isStrong = isSelected && isFocused && activeState == .key
+                    ConversationRow(conversation: c, isStrong: isStrong)
                         .tag(c.id)
                         .draggable(c.id)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(
+                            RoundedRectangle(cornerRadius: Style.radius)
+                                .fill(isStrong ? Style.selection : isSelected ? Style.quietSelection : .clear)
+                                .padding(.horizontal, 6))
                         .swipeActions(edge: .leading) {
                             Button(c.isUnread ? "Read" : "Unread", systemImage: c.isUnread ? "envelope.open" : "envelope.badge") { model.toggleRead([c]) }
                                 .tint(.blue)
@@ -150,20 +256,24 @@ struct ConversationListView: View {
                         }
                 }
                 if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .expiring {
-                    HStack {
-                        Spacer()
-                        if !model.search.isEmpty, model.serverSearch != model.search {
+                    Group {
+                        if !model.search.isEmpty, model.serverSearch != model.search.trimmingCharacters(in: .whitespaces) {
                             Button("Search on Server") { Task { await model.searchServer() } }
                         } else {
                             Button("Load Older Mail") { Task { await model.loadOlder() } }
                         }
-                        Spacer()
                     }
-                    .buttonStyle(.link).font(.caption).padding(.vertical, 6)
+                    .buttonStyle(.link).font(.system(size: 11))
+                    .frame(maxWidth: .infinity, minHeight: 28)
+                    .listRowSeparator(.hidden)
                     .selectionDisabled()
                 }
             }
-            .listStyle(.inset)
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 24)
+            .background(FlatTable())
+            .focused($isFocused)
             .contextMenu(forSelectionType: String.self) { ids in
                 let cs = model.conversations.filter { ids.contains($0.id) }
                 if !cs.isEmpty { ConversationMenu(conversations: cs) }
@@ -176,17 +286,9 @@ struct ConversationListView: View {
             .onChange(of: model.selection) { if let s = model.selection.first, model.selection.count == 1 { scroll.scrollTo(s) } }
             .overlay {
                 if model.conversations.isEmpty {
-                    if !model.search.isEmpty { ContentUnavailableView.search(text: model.search) }
-                    else { ContentUnavailableView(empty, systemImage: model.place?.view.icon ?? "tray") }
+                    Text(model.search.isEmpty ? empty : "No results for “\(model.search)”")
+                        .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
                 }
-            }
-        }
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
-        .toolbar {
-            ToolbarItem {
-                Button { Task { await model.refresh(full: true) } } label: { Label("Get Mail", systemImage: "arrow.clockwise") }
-                    .help("Get all new mail").disabled(!model.syncing.isEmpty)
             }
         }
     }
@@ -197,67 +299,63 @@ struct ConversationListView: View {
         case .expired: "Nothing has expired"
         case .due: "No due dates"
         case .inbox: "Inbox is empty"
-        default: "No Messages"
+        default: "No messages"
         }
-    }
-
-    private var title: String {
-        guard let p = model.place else { return "Expiry" }
-        return p.accountID == nil && p.view == .inbox ? "All Inboxes" : p.view.title
-    }
-
-    private var subtitle: String {
-        let unread = model.conversations.filter(\.isUnread).count
-        let n = model.conversations.count
-        return "\(n) \(n == 1 ? "conversation" : "conversations")" + (unread == 0 ? "" : ", \(unread) unread")
     }
 }
 
+/// Two tight lines: who and when, then what it's about.
 struct ConversationRow: View {
     @Environment(AppModel.self) private var model
     let conversation: Conversation
+    /// On the accent-coloured selection, text turns white.
+    let isStrong: Bool
 
     var body: some View {
         let c = conversation
-        HStack(alignment: .top, spacing: 6) {
-            Circle().fill(c.isUnread ? Color.accentColor : .clear).frame(width: 8, height: 8).padding(.top, 5)
-                .accessibilityLabel(c.isUnread ? "Unread" : "")
-            VStack(alignment: .leading, spacing: 2) {
+        let main = isStrong ? Color.white : .primary
+        let quiet = isStrong ? Color.white.opacity(0.8) : .secondary
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Circle().fill(c.isUnread ? (isStrong ? .white : Color.accentColor) : .clear).frame(width: 7, height: 7)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
+                .accessibilityLabel(c.isUnread ? "Unread" : "").accessibilityHidden(!c.isUnread)
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(who).fontWeight(.semibold).lineLimit(1)
+                    Text(who).font(.system(size: 13, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
                     if c.messages.count > 1 {
-                        Text("\(c.messages.count)").font(.caption).foregroundStyle(.secondary)
-                            .accessibilityLabel("\(c.messages.count) messages")
+                        Text("\(c.messages.count)").accessibilityLabel("\(c.messages.count) messages")
                     }
                     Spacer(minLength: 4)
                     if c.hasAttachments { Image(systemName: "paperclip").accessibilityLabel("Has attachments") }
-                    if c.isFlagged { Image(systemName: "flag.fill").foregroundStyle(.orange).accessibilityLabel("Flagged") }
-                    Text(Dates.list(c.latest.received))
+                    if c.isFlagged {
+                        Image(systemName: "flag.fill").foregroundStyle(isStrong ? .white : .orange).accessibilityLabel("Flagged")
+                    }
+                    Text(Dates.list(c.latest.received)).monospacedDigit()
                 }
-                .font(.body).imageScale(.small)
-                .foregroundStyle(.primary, .secondary)
                 HStack(spacing: 4) {
-                    Text(c.subject).lineLimit(1)
+                    ForEach(c.userLabels.prefix(2), id: \.self) { l in
+                        Text(l.split(separator: "/").last.map(String.init) ?? l).font(.system(size: 10)).lineLimit(1).fixedSize()
+                            .padding(.horizontal, 4)
+                            .background(isStrong ? Color.white.opacity(0.2) : Style.on, in: .rect(cornerRadius: 3))
+                    }
+                    Text("\(Text(c.subject).foregroundStyle(main))  \(c.latest.snippet)").font(.system(size: 12)).lineLimit(1)
                     Spacer(minLength: 4)
                     // Quiet by design: the list should look like any other inbox.
                     if let due = c.due {
-                        Label(Dates.day(due), systemImage: "calendar").labelStyle(Compact()).help("Due \(Dates.day(due))")
+                        hint(Dates.day(due), "calendar").help("Due \(Dates.day(due))")
                     } else if let at = c.expiresAt {
-                        Label(Dates.remaining(until: at), systemImage: "hourglass").labelStyle(Compact()).help("Expires \(Dates.full(at))")
+                        hint(Dates.remaining(until: at), "hourglass").help("Expires \(Dates.full(at))")
                     }
                 }
-                HStack(alignment: .top, spacing: 4) {
-                    ForEach(c.userLabels.prefix(2), id: \.self) { l in
-                        Text(l.split(separator: "/").last.map(String.init) ?? l).font(.caption2).lineLimit(1)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(.quaternary, in: .rect(cornerRadius: 4))
-                    }
-                    Text(c.latest.snippet.isEmpty ? " " : c.latest.snippet).lineLimit(2).foregroundStyle(.secondary)
-                }
-                .font(.callout)
             }
         }
-        .padding(.vertical, 4)
+        .font(.system(size: 11)).foregroundStyle(quiet)
+        .padding(.leading, 12).padding(.trailing, 14)
+        .frame(height: 40)
+    }
+
+    private func hint(_ text: String, _ icon: String) -> some View {
+        HStack(spacing: 2) { Image(systemName: icon).font(.system(size: 9)); Text(text) }.fixedSize()
     }
 
     private var who: String {
@@ -267,13 +365,6 @@ struct ConversationRow: View {
             return to.isEmpty ? "(No Recipient)" : "To: \(to)"
         }
         return c.participants(excluding: model.ownAddresses)
-    }
-
-    private struct Compact: LabelStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 2) { configuration.icon.imageScale(.small); configuration.title }
-                .font(.caption).foregroundStyle(.secondary)
-        }
     }
 }
 

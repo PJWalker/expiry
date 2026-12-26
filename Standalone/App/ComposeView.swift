@@ -60,16 +60,16 @@ struct ComposeView: View {
                         Picker("", selection: d.accountID) {
                             ForEach(model.accounts) { Text($0.address.full).tag($0.id) }
                         }.labelsHidden().fixedSize()
-                    }.padding(.vertical, 5)
-                    Divider()
+                    }.font(.system(size: 13)).padding(.vertical, 2)
+                    HLine()
                 }
             }
             .padding(.horizontal, 14)
             TextEditor(text: d.message.body, selection: $cursor)
-                .font(.body).focused($focus, equals: .body)
+                .font(.system(size: 13)).focused($focus, equals: .body)
                 .scrollContentBackground(.hidden).padding(.horizontal, 10).padding(.top, 8)
             if !d.wrappedValue.message.attachments.isEmpty {
-                Divider()
+                HLine()
                 FlowRow {
                     ForEach(d.wrappedValue.message.attachments) { a in
                         Button { draft?.message.attachments.removeAll { $0.id == a.id } } label: {
@@ -80,19 +80,23 @@ struct ComposeView: View {
             }
         }
         .navigationTitle(d.wrappedValue.message.subject.isEmpty ? "New Message" : d.wrappedValue.message.subject)
+        .background(Style.content)
         .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane") }
-                    .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send")
-                    .disabled(isSending || (d.wrappedValue.to + d.wrappedValue.cc + d.wrappedValue.bcc).trimmingCharacters(in: .whitespaces).isEmpty)
+            ToolbarItem(placement: .primaryAction) {
+                HStack(spacing: 1) {
+                    if isSending { ProgressView().controlSize(.small).padding(.trailing, 6) }
+                    Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc")
+                    Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
+                        .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files")
+                    Button { Task { await send() } } label: { Label("Send", systemImage: "paperplane") }
+                        .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send")
+                        .disabled(isSending || (d.wrappedValue.to + d.wrappedValue.cc + d.wrappedValue.bcc).trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .buttonStyle(FlatButtonStyle())
             }
-            ToolbarItemGroup {
-                if isSending { ProgressView().controlSize(.small) }
-                Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc")
-                Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
-                    .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files")
-            }
+            .sharedBackgroundVisibility(.hidden)
         }
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .disabled(isSending)
         .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
@@ -107,8 +111,8 @@ struct ComposeView: View {
         GridRow {
             Text(title).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
             TextField("", text: text).textFieldStyle(.plain).focused($focus, equals: field)
-        }.padding(.vertical, 7)
-        Divider()
+        }.font(.system(size: 13)).padding(.vertical, 4)
+        HLine()
     }
 
     private func attach(_ urls: [URL]) {

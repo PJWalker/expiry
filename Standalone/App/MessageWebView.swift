@@ -22,7 +22,7 @@ enum MessageHTML {
                 html = html.replacingOccurrences(of: "cid:\(id)", with: "data:\(part.type);base64,\(part.decoded.base64EncodedString())")
             }
             // HTML mail is designed for a white page.
-            return "<!doctype html>\(head)<style>html{background:#fff;color:#000}body{margin:12px;font:13px -apple-system;overflow-wrap:break-word}img{max-width:100%;height:auto}</style>\(html)<style>html,body{height:auto!important;min-height:0!important}</style>"
+            return "<!doctype html>\(head)<style>html{background:#fff;color:#000}body{margin:8px 0;font:13px -apple-system;overflow-wrap:break-word}img{max-width:100%;height:auto}</style>\(html)<style>html,body{height:auto!important;min-height:0!important}</style>"
         }
         let text = escape(c.plain ?? "").replacingOccurrences(of: "\r\n", with: "\n")
         let linked = text.replacingOccurrences(of: #"\bhttps?://[^\s<>]+[^\s<>.,;:!?)\]]"#, with: "<a href=\"$0\">$0</a>", options: .regularExpression)

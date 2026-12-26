@@ -4,52 +4,60 @@ import UniformTypeIdentifiers
 
 struct DetailView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Group {
-            switch model.selected.count {
-            case 0: ContentUnavailableView("No Message Selected", systemImage: "envelope")
-            case 1: ConversationView(conversation: model.selected[0]).id(model.selected[0].id)
-            default: ContentUnavailableView("\(model.selected.count) Conversations Selected", systemImage: "envelope.badge")
-            }
+        switch model.selected.count {
+        case 0: Text("No message selected").font(.system(size: 13)).foregroundStyle(.tertiary)
+        case 1: ConversationView(conversation: model.selected[0]).id(model.selected[0].id)
+        default: Text("\(model.selected.count) conversations selected").font(.system(size: 13)).foregroundStyle(.secondary)
         }
-        .toolbar { toolbar }
     }
+}
+
+/// One slim row of plain icons. Hiding the shared background is what removes the glass capsules.
+struct MailToolbar: ToolbarContent {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        let none = model.selected.isEmpty
-        ToolbarItem {
-            Button { open(model.newDraft()) } label: { Label("New Message", systemImage: "square.and.pencil") }
-                .help("New message").disabled(model.accounts.isEmpty)
+    var body: some ToolbarContent {
+        let none = model.selected.isEmpty, one = model.selected.count == 1
+        ToolbarItem(placement: .navigation) {
+            HStack(spacing: 1) {
+                button(model.showsSidebar ? "Hide sidebar" : "Show sidebar", "sidebar.left") { model.showsSidebar.toggle() }
+                button("Get all new mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
+                button("New message", "square.and.pencil") { open(model.newDraft()) }.disabled(model.accounts.isEmpty)
+            }
         }
-        ToolbarItemGroup {
-            Button { model.archive() } label: { Label("Archive", systemImage: "archivebox") }
-                .help("Archive").disabled(none || !model.selectionIsInInbox)
-            Button { model.trash() } label: { Label("Delete", systemImage: "trash") }.help("Delete").disabled(none)
-            Button { model.junk() } label: { Label(model.selectionIsJunk ? "Not Junk" : "Junk", systemImage: "xmark.bin") }
-                .help(model.selectionIsJunk ? "Not junk" : "Move to Junk").disabled(none)
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .principal) { SearchField().environment(model) }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .primaryAction) {
+            HStack(spacing: 8) {
+                HStack(spacing: 1) {
+                    button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox)
+                    button("Delete", "trash") { model.trash() }.disabled(none)
+                    button(model.selectionIsJunk ? "Not junk" : "Move to Junk", "xmark.bin") { model.junk() }.disabled(none)
+                }
+                HStack(spacing: 1) {
+                    button("Reply", "arrowshape.turn.up.left") { open(model.reply(all: false)) }.disabled(!one)
+                    button("Reply all", "arrowshape.turn.up.left.2") { open(model.reply(all: true)) }.disabled(!one)
+                    button("Forward", "arrowshape.turn.up.right") { Task { open(await model.forward()) } }.disabled(!one)
+                }
+                HStack(spacing: 1) {
+                    button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
+                    FlatMenu(title: "Due date", icon: "calendar") { DueMenu(conversations: model.selected).environment(model) }.disabled(none)
+                    FlatMenu(title: "Expiry", icon: "hourglass") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none)
+                    FlatMenu(title: "Label or move", icon: "tag") { LabelMenus(conversations: model.selected).environment(model) }.disabled(none)
+                }
+            }
         }
-        ToolbarItemGroup {
-            Button { open(model.reply(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }.help("Reply")
-                .disabled(model.selected.count != 1)
-            Button { open(model.reply(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }.help("Reply all")
-                .disabled(model.selected.count != 1)
-            Button { Task { open(await model.forward()) } } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }.help("Forward")
-                .disabled(model.selected.count != 1)
-        }
-        ToolbarItemGroup {
-            Button { model.toggleFlag() } label: { Label("Flag", systemImage: model.selectionIsFlagged ? "flag.fill" : "flag") }
-                .help("Flag").disabled(none)
-            Menu { DueMenu(conversations: model.selected) } label: { Label("Due Date", systemImage: "calendar") }
-                .help("Set a due date").disabled(none)
-            Menu { ExpiryMenu(conversations: model.selected) } label: { Label("Expiry", systemImage: "hourglass") }
-                .help("Change when it expires").disabled(none)
-            Menu { LabelMenus(conversations: model.selected) } label: { Label("Label", systemImage: "tag") }
-                .help("Label or move").disabled(none)
-        }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { SwiftUI.Label(title, systemImage: icon) }.buttonStyle(FlatButtonStyle()).help(title)
     }
 }
 
@@ -61,16 +69,18 @@ struct ConversationView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(conversation.subject).font(.title2).fontWeight(.semibold).textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(conversation.subject).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
+                        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
                     ForEach(conversation.messages) { m in
+                        HLine()
                         MessageCard(message: m, isOpen: isOpen(m)) {
                             if opened.contains(m.id) { opened.remove(m.id) } else { opened.insert(m.id) }
                         }
                         .id(m.id)
                     }
                 }
-                .padding(16)
+                .padding(.bottom, 12)
             }
             .onAppear {
                 // As in Gmail, only the newest message starts out open.
@@ -97,7 +107,7 @@ struct MessageCard: View {
     @State private var blockedRemote = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             Button(action: toggle) { header.contentShape(.rect) }.buttonStyle(.plain)
             if isOpen {
                 ExpiryLine(message: message)
@@ -105,15 +115,15 @@ struct MessageCard: View {
                     HStack {
                         Text("Remote images are blocked, so the sender can't tell you opened this.").foregroundStyle(.secondary)
                         Button("Load Images") { loadsRemote = true }.buttonStyle(.link)
-                    }.font(.caption)
+                    }.font(.system(size: 11))
                 }
                 bodyView
                 if let a = content?.attachments, !a.isEmpty { attachments(a) }
             }
         }
-        .padding(14)
+        .font(.system(size: 12))
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background.secondary, in: .rect(cornerRadius: 10))
         .contextMenu {
             Button("Reply") { open(model.reply(to: message, all: false)) }
             Button("Reply All") { open(model.reply(to: message, all: true)) }
@@ -128,13 +138,10 @@ struct MessageCard: View {
     private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Text(String(message.from.display.first(where: \.isLetter) ?? "?").uppercased())
-                .font(.headline).foregroundStyle(.secondary)
-                .frame(width: 34, height: 34).background(.quaternary, in: .circle).accessibilityHidden(true)
+        HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
-                    Text(message.from.display).fontWeight(.semibold)
+                    Text(message.from.display).font(.system(size: 13, weight: .semibold))
                     if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).textSelection(.enabled) }
                     Spacer()
                     if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
@@ -232,7 +239,7 @@ struct ExpiryLine: View {
                     Button("Move to Inbox") { model.moveToInbox([only]) }.buttonStyle(.link)
                 }
             }
-            .font(.caption).foregroundStyle(.secondary)
+            .font(.system(size: 11)).foregroundStyle(.secondary)
             .help(message.expiry?.reason ?? "")
         }
     }

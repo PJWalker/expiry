@@ -11,16 +11,18 @@ struct ExpiryApp: App {
         Window("Expiry", id: "main") {
             MainView()
                 .environment(model)
-                .frame(minWidth: 860, minHeight: 480)
+                .frame(minWidth: 900, minHeight: 420)
                 .task { delegate.model = model; await model.start() }
         }
-        .defaultSize(width: 1240, height: 780)
+        .defaultSize(width: 1160, height: 720)
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .commands { MailCommands(model: model) }
 
         WindowGroup("New Message", id: "compose", for: UUID.self) { $id in
             ComposeView(id: id).environment(model)
         }
-        .defaultSize(width: 660, height: 540)
+        .defaultSize(width: 620, height: 500)
+        .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .restorationBehavior(.disabled)
         .commandsRemoved()
 
@@ -66,6 +68,14 @@ struct MailCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Message") { compose(model.newDraft()) }.keyboardShortcut("n")
                 .disabled(model.accounts.isEmpty)
+        }
+        CommandGroup(replacing: .sidebar) {
+            Button(model.showsSidebar ? "Hide Sidebar" : "Show Sidebar") { model.showsSidebar.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+        }
+        CommandGroup(after: .textEditing) {
+            Button("Search Mail") { model.searchRequests += 1 }.keyboardShortcut("f", modifiers: [.command, .option])
+                .disabled(isMailWindow != true)
         }
         CommandGroup(after: .toolbar) {
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }

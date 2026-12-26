@@ -193,6 +193,10 @@ public struct Conversation: Identifiable, Hashable, Sendable {
     /// The messages that put it in the current view.
     public var matching: [MessageRecord]
 
+    public init(id: String, accountID: String, messages: [MessageRecord], matching: [MessageRecord]) {
+        self.id = id; self.accountID = accountID; self.messages = messages; self.matching = matching
+    }
+
     public var latest: MessageRecord { matching.last ?? messages[messages.count - 1] }
     public var subject: String { messages[0].subject.isEmpty ? "(No Subject)" : messages[0].subject }
     public var isUnread: Bool { messages.contains { !$0.seen } }

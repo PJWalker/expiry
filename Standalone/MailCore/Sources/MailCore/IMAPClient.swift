@@ -35,6 +35,10 @@ public struct FetchedMessage: Sendable {
     public var body: Data?
     public var gmailThreadID: String?
     public var gmailLabels: [String]?
+
+    public init(uid: UInt32, flags: Set<String> = [], internalDate: Date? = nil, size: Int? = nil, body: Data? = nil) {
+        self.uid = uid; self.flags = flags; self.internalDate = internalDate; self.size = size; self.body = body
+    }
 }
 
 /// One IMAP connection. Commands are serialised, so several callers can share it.

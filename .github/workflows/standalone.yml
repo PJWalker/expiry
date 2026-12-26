@@ -90,7 +90,7 @@ jobs:
           screencapture -x /tmp/window.png || true
           kill -0 $PID || (cat /tmp/app.log; exit 1)
           tail -20 /tmp/app.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         if: always()
         with:
           name: screenshots

@@ -73,8 +73,8 @@ struct MailCommands: Commands {
             Button("Move to Inbox") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
             Button("Delete") { model.trash() }.keyboardShortcut(.delete, modifiers: .command).disabled(none)
             Divider()
-            Menu("Expiry") { ExpiryMenu(conversations: model.selected) }.disabled(none)
-            Menu("Due Date") { DueMenu(conversations: model.selected) }.disabled(none)
+            Menu("Expiry") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none)
+            Menu("Due Date") { DueMenu(conversations: model.selected).environment(model) }.disabled(none)
         }
     }
 }

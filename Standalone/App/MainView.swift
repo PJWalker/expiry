@@ -99,7 +99,7 @@ struct SidebarView: View {
             .badge(model.counts[place] ?? 0)
             .tag(place)
             .help(view.title)
-            .dropDestination(for: String.self) { ids, _ in model.drop(ids, on: place) }
+            .dropDestination(for: String.self) { ids, _ in _ = model.drop(ids, on: place) }
     }
 
     @ViewBuilder private var status: some View {

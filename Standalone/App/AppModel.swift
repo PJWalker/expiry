@@ -77,6 +77,7 @@ final class AppModel {
         engine = ExpiryEngine(store: store, assessor: assessor)
         if isDemo { DemoData.fill(store) }
         reload()
+        if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
     }
 
     // MARK: Running
@@ -551,4 +552,8 @@ final class AppModel {
         if place?.accountID == a.id { place = Place(accountID: nil, view: .inbox) }
         reload()
     }
+}
+
+private extension Conversation {
+    var hasDate: Bool { latest.expiry?.category == .dated }
 }

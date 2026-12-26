@@ -47,9 +47,10 @@ final class AppModel {
     /// In the order shown. `conversations` is the same, without the groups.
     private(set) var groups: [ConversationGroup] = []
     private(set) var conversations: [Conversation] = []
-    private(set) var collapsedGroups: Set<String> = []
+    /// Groups start folded.
+    private(set) var openGroups: Set<String> = []
     var grouping = UserDefaults.standard.string(forKey: "grouping").flatMap(ListGrouping.init(rawValue:)) ?? .sender {
-        didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "grouping"); collapsedGroups = []; reload() }
+        didSet { UserDefaults.standard.set(grouping.rawValue, forKey: "grouping"); openGroups = []; reload() }
     }
     var sort = UserDefaults.standard.string(forKey: "sort").flatMap(ListSort.init(rawValue:)) ?? .newest {
         didSet { UserDefaults.standard.set(sort.rawValue, forKey: "sort"); reload() }
@@ -67,6 +68,7 @@ final class AppModel {
     }
     var datePrompt: DatePrompt?
     var place: Place? = Place(accountID: nil, view: .inbox) { didSet { if place != oldValue { selection = []; serverSearch = ""; reload() } } }
+    /// Ids of conversations, and of groups selected by their heading.
     var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
     var search = "" { didSet { if search != oldValue { reload() } } }
     private(set) var serverSearch = ""
@@ -246,8 +248,9 @@ final class AppModel {
             groups = []
             conversations = []
         }
-        let ids = Set(conversations.map(\.id))
+        let ids = Set(conversations.map(\.id) + groups.filter(hasHeading).map(\.id))
         if !selection.isSubset(of: ids) { selection.formIntersection(ids) }
+        revealSelection()   // new mail or another grouping can put it in a folded group
 
         var counts: [Place: Int] = [:]
         for m in all where !m.isHidden {
@@ -273,14 +276,38 @@ final class AppModel {
         return p.accountID == nil && p.view == .inbox ? "All Inboxes" : p.view.title
     }
 
-    func toggleGroup(_ id: String) { if collapsedGroups.remove(id) == nil { collapsedGroups.insert(id) } }
+    /// A sender's only conversation is shown as itself: a heading would repeat it and cost a click.
+    func hasHeading(_ g: ConversationGroup) -> Bool { grouping != .none && !(grouping == .sender && g.conversations.count == 1) }
+    func isOpen(_ g: ConversationGroup) -> Bool { !hasHeading(g) || openGroups.contains(g.id) }
 
-    /// What the list shows: collapsed groups leave out their conversations.
-    private var visible: [Conversation] { groups.filter { !collapsedGroups.contains($0.id) }.flatMap(\.conversations) }
+    /// Clicking a heading selects its group as well as unfolding it, so the arrow keys carry on from there.
+    func toggleGroup(_ id: String) {
+        if openGroups.remove(id) == nil { openGroups.insert(id) }
+        selection = [id]
+    }
+
+    /// The right and left arrow keys, as in an outline. Left on a conversation goes to its heading.
+    func unfold(_ open: Bool) -> Bool {
+        guard selection.count == 1, let id = selection.first,
+              let g = groups.first(where: { g in hasHeading(g) && (g.id == id || !open && g.conversations.contains { $0.id == id }) }),
+              g.id != id || openGroups.contains(id) != open else { return false }
+        if g.id != id { selection = [g.id] } else if open { openGroups.insert(id) } else { openGroups.remove(id) }
+        return true
+    }
+
+    private func revealSelection() {
+        for g in groups where !isOpen(g) && g.conversations.contains(where: { selection.contains($0.id) }) { openGroups.insert(g.id) }
+    }
+
+    /// The rows that can be selected next, without the headings of open groups.
+    private var rows: [String] { groups.flatMap { isOpen($0) ? $0.conversations.map(\.id) : [$0.id] } }
 
     func select(_ p: Place) { search = ""; place = p }
 
-    var selected: [Conversation] { conversations.filter { selection.contains($0.id) } }
+    var selected: [Conversation] { conversations(in: selection) }
+    func conversations(in ids: Set<String>) -> [Conversation] {
+        groups.flatMap { g in ids.contains(g.id) ? g.conversations : g.conversations.filter { ids.contains($0.id) } }
+    }
     var ownAddresses: Set<String> { Set(accounts.map { $0.address.email.lowercased() }) }
 
     func labels(of accountID: String) -> [String] {
@@ -292,7 +319,9 @@ final class AppModel {
 
     /// Opening a conversation marks it as read, as in Mail.
     private func selectionChanged() {
-        guard selection.count == 1, let c = selected.first else { return }
+        revealSelection()
+        let cs = selected
+        guard cs.count == 1, let c = cs.first else { return }
         let unread = c.messages.filter { !$0.seen }.map(\.id)
         if !unread.isEmpty { store.setSeen(unread, true); pushChanges() }
     }
@@ -350,15 +379,19 @@ final class AppModel {
 
     /// Selects the next conversation when the selected ones leave the list, as Mail does.
     private func leaving(_ cs: [Conversation], _ action: () -> Void) {
-        let ids = Set(cs.map(\.id))
+        let members = Set(cs.map(\.id))
+        let whole = groups.filter { hasHeading($0) && $0.conversations.allSatisfy { members.contains($0.id) } }.map(\.id)
+        let ids = members.union(whole)
         let wasSelected = !selection.isDisjoint(with: ids)
         var next: String?
-        let shown = visible
-        if wasSelected, let last = shown.lastIndex(where: { ids.contains($0.id) }) {
-            next = shown[(last + 1)...].first?.id ?? shown[..<last].last { !ids.contains($0.id) }?.id
+        let shown = rows
+        if wasSelected, let last = shown.lastIndex(where: ids.contains) {
+            next = shown[(last + 1)...].first ?? shown[..<last].last { !ids.contains($0) }
         }
+        // Going from a conversation to a folded group would let the next key press archive or delete mail nobody has seen.
+        if selection.isDisjoint(with: whole), let n = next, groups.contains(where: { $0.id == n }) { next = nil }
         action()
-        guard wasSelected, conversations.allSatisfy({ !ids.contains($0.id) }) else { return }
+        guard wasSelected, conversations.allSatisfy({ !members.contains($0.id) }) else { return }
         selection = next.map { [$0] } ?? []
     }
 
@@ -413,7 +446,8 @@ final class AppModel {
     func drop(_ ids: [String], on place: Place) -> Bool {
         let dragged = conversations.filter { ids.contains($0.id) }
         // Dragging one of several selected conversations takes them all along.
-        let cs = dragged.contains { selection.contains($0.id) } ? selected : dragged
+        let all = selected
+        let cs = dragged.contains(where: all.contains) ? all : dragged
         guard !cs.isEmpty, place.accountID == nil || cs.allSatisfy({ $0.accountID == place.accountID }) else { return false }
         switch place.view {
         case .inbox: moveToInbox(cs)

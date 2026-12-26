@@ -28,6 +28,14 @@ final class ArrangementTests: XCTestCase {
         XCTAssertEqual(shape(arrange(cs, .none, .subject)), [": a-new,a-old,b,c"])
     }
 
+    func testMostRecentIgnoresTheSort() {
+        let cs = (1...5).map { talk(mail("Ann <ann@x.com>", "s\($0)", hoursAgo: Double($0))) }
+        let g = arrange(cs, .sender, .oldest)[0]
+        XCTAssertEqual(g.conversations.map(\.id), ["s5", "s4", "s3", "s2", "s1"])
+        XCTAssertEqual(g.mostRecent(3).map(\.id), ["s1", "s2", "s3"])
+        XCTAssertEqual(g.mostRecent(9).count, 5)
+    }
+
     func testYourOwnRepliesDontMoveAConversation() {
         let c = talk(mail("Ann <ann@x.com>", "q", hoursAgo: 3), mail("Me <me@example.com>", "Re: q", hoursAgo: 1, to: "ann@x.com"))
         XCTAssertEqual(arrange([c], .sender).map(\.id), ["sender:ann@x.com"])

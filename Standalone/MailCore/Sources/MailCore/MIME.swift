@@ -378,7 +378,7 @@ public enum PlainText {
         return tidy(c.html.map(fromHTML) ?? "")
     }
 
-    public static func snippet(_ s: String, limit: Int = 200) -> String {
+    public static func snippet(_ s: String, limit: Int = 300) -> String {
         String(s.replacingOccurrences(of: #"[\s\x{200B}\x{200C}\x{034F}\x{00AD}\x{FEFF}]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces).prefix(limit))
     }

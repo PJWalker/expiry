@@ -31,7 +31,9 @@ Passwords are kept in the Keychain. Mail is stored in the app's sandbox containe
 ## Mail's habits
 ⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search, ⌃⌘S sidebar. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
-The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest. Click a group's heading to fold it, or right-click it to act on the whole group.
+The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
+
+Each message takes five lines: sender and time, subject, and three lines of text. Groups start folded, showing their three newest subjects and how many more there are. Click a group to unfold it, or select it and press → or ←. Archive, delete and the other actions work on a whole selected group, and so does a right-click. A sender with only one message is shown as that message.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.
 

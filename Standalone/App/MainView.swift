@@ -20,13 +20,13 @@ struct MainView: View {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     if model.showsSidebar {
-                        SidebarView().padding(.top, top).frame(width: sidebarWidth).background(Style.sidebar)
+                        SidebarView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.sidebar)).frame(width: sidebarWidth).background(Style.sidebar)
                         ColumnDivider(width: $sidebarWidth, range: 185...320)
                     }
-                    ConversationListView().padding(.top, top).frame(width: list).background(Style.content)
+                    ConversationListView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.content)).frame(width: list).background(Style.content)
                     ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
                         .padding(.top, top)   // or it would run through the toolbar's buttons
-                    DetailView().padding(.top, top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                    DetailView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.content)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
                 }
                 HLine()
                 StatusBar(showsAddAccount: $showsAddAccount)
@@ -262,7 +262,7 @@ struct ConversationListView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 24)
-            .background(FlatTable())
+            .background(FlatTable(selection: model.selection))
             .focused($isFocused)
             .onAppear { isFocused = true }
             .onKeyPress(.rightArrow) { model.unfold(true) ? .handled : .ignored }
@@ -277,7 +277,6 @@ struct ConversationListView: View {
                 Task { if let d = await model.edit(draft: m) { openWindow(id: "compose", value: model.open(d)) } }
             }
             .onDeleteCommand { model.trash() }
-            .onChange(of: model.selection) { if let s = model.selection.first, model.selection.count == 1 { scroll.scrollTo(s) } }
             .overlay {
                 if model.conversations.isEmpty {
                     Text(model.search.isEmpty ? empty : "No results for “\(model.search)”")

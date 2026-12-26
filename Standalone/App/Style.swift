@@ -88,8 +88,21 @@ struct ColumnDivider: View {
     }
 }
 
+/// A plain strip behind the toolbar's buttons, because a scrolling column runs on underneath them.
+struct UnderToolbar: ViewModifier {
+    let height: CGFloat
+    let color: Color
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) { color.frame(height: height).allowsHitTesting(false) }
+    }
+}
+
 /// Turns off the list's own selection drawing and row gaps, so rows can draw the flat one.
+/// Also keeps the selected row in view: SwiftUI's scrollTo goes by guessed heights and can stop short.
 struct FlatTable: NSViewRepresentable {
+    let selection: Set<String>
+
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ marker: NSView, context: Context) {
@@ -100,6 +113,11 @@ struct FlatTable: NSViewRepresentable {
                     table.selectionHighlightStyle = .none
                     table.intercellSpacing = .zero
                     table.sizeLastColumnToFit()   // it left room for the gap
+                    if table.numberOfSelectedRows == 1 {
+                        table.scrollRowToVisible(table.selectedRow)
+                        table.layoutSubtreeIfNeeded()   // now the row has its real height
+                        table.scrollRowToVisible(table.selectedRow)
+                    }
                     return
                 }
                 parent = p.superview

@@ -196,8 +196,8 @@ public struct Conversation: Identifiable, Hashable, Sendable {
     public var latest: MessageRecord { matching.last ?? messages[messages.count - 1] }
     public var subject: String { messages[0].subject.isEmpty ? "(No Subject)" : messages[0].subject }
     public var isUnread: Bool { messages.contains { !$0.seen } }
-    public var isFlagged: Bool { messages.contains(\.flagged) }
-    public var hasAttachments: Bool { messages.contains(\.hasAttachments) }
+    public var isFlagged: Bool { messages.contains { $0.flagged } }
+    public var hasAttachments: Bool { messages.contains { $0.hasAttachments } }
     public var due: Date? { messages.compactMap(\.due).min() }
     public var userLabels: [String] { Set(messages.flatMap(\.userLabels)).sorted() }
     /// The conversation leaves the Inbox when its last Inbox message expires.

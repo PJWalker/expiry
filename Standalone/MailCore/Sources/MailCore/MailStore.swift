@@ -486,9 +486,10 @@ public final class MailStore: @unchecked Sendable {
                 }
                 if !old.isHidden {
                     let mine = { (l: String) in l == Label.inbox || Label.isUser(l) }
-                    let was = old.labels.filter(mine), isNow = m.isHidden ? [] : m.labels.filter(mine)
-                    actions += was.subtracting(isNow).sorted().map { .gmailLabel($0, true) }
-                    actions += isNow.subtracting(was).sorted().map { .gmailLabel($0, false) }
+                    let was: Set<String> = old.labels.filter(mine)
+                    let isNow: Set<String> = m.isHidden ? [] : m.labels.filter(mine)
+                    actions += was.subtracting(isNow).sorted().map { PendingOp.Action.gmailLabel($0, true) }
+                    actions += isNow.subtracting(was).sorted().map { PendingOp.Action.gmailLabel($0, false) }
                 }
             } else if m.labels != old.labels {
                 actions.append(.moveToPath(old.mailbox))

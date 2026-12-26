@@ -59,9 +59,9 @@ jobs:
             chroot =
           }
           EOF
-          sudo dovecot -c $D/dovecot.conf || (cat $D/log; exit 1)
+          dovecot -c $D/dovecot.conf || (cat $D/log; exit 1)
           sleep 2
-          nc -w 2 127.0.0.1 11143 </dev/null || (sudo cat $D/log; exit 1)
+          nc -w 2 127.0.0.1 11143 </dev/null || (cat $D/log; exit 1)
       - name: Test the mail engine
         run: TEST_IMAP=1 TEST_PRESETS=1 swift test --package-path Standalone/MailCore 2>&1 | tail -150
         shell: bash -eo pipefail {0}

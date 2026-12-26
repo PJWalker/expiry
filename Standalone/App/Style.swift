@@ -103,9 +103,14 @@ struct UnderToolbar: ViewModifier {
 struct FlatTable: NSViewRepresentable {
     let selection: Set<String>
 
+    final class Coordinator { var shown: Set<String>? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSView { NSView() }
 
     func updateNSView(_ marker: NSView, context: Context) {
+        // Only for a new selection: arriving mail also updates the list, and mustn't scroll it back.
+        let isNew = context.coordinator.shown != selection
+        context.coordinator.shown = selection
         DispatchQueue.main.async { [weak marker] in
             var parent = marker?.superview
             while let p = parent {
@@ -113,7 +118,7 @@ struct FlatTable: NSViewRepresentable {
                     table.selectionHighlightStyle = .none
                     table.intercellSpacing = .zero
                     table.sizeLastColumnToFit()   // it left room for the gap
-                    if table.numberOfSelectedRows == 1 {
+                    if isNew, table.numberOfSelectedRows == 1 {
                         table.scrollRowToVisible(table.selectedRow)
                         table.layoutSubtreeIfNeeded()   // now the row has its real height
                         table.scrollRowToVisible(table.selectedRow)

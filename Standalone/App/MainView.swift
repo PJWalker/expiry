@@ -232,56 +232,54 @@ struct ConversationListView: View {
 
     var body: some View {
         @Bindable var model = model
-        ScrollViewReader { scroll in
-            List(selection: $model.selection) {
-                ForEach(model.groups) { g in
-                    let hasHeading = model.hasHeading(g), isOpen = model.isOpen(g)
-                    if hasHeading {
-                        flat(GroupHeading(group: g, isOpen: isOpen, isStrong: isStrong(g.id)) {
-                            model.toggleGroup(g.id)
-                            isFocused = true
-                        }, id: g.id, hasLine: !isOpen)
-                        .draggable(g.id)
-                    }
-                    if isOpen { ForEach(g.conversations) { row($0, indent: hasHeading ? 12 : 0) } }
+        List(selection: $model.selection) {
+            ForEach(model.groups) { g in
+                let hasHeading = model.hasHeading(g), isOpen = model.isOpen(g)
+                if hasHeading {
+                    flat(GroupHeading(group: g, isOpen: isOpen, isStrong: isStrong(g.id)) {
+                        model.toggleGroup(g.id)
+                        isFocused = true
+                    }, id: g.id, hasLine: !isOpen)
+                    .draggable(g.id)
                 }
-                if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .expiring {
-                    Group {
-                        if !model.search.isEmpty, model.serverSearch != model.search.trimmingCharacters(in: .whitespaces) {
-                            Button("Search on Server") { Task { await model.searchServer() } }
-                        } else {
-                            Button("Load Older Mail") { Task { await model.loadOlder() } }
-                        }
-                    }
-                    .buttonStyle(.link).font(.system(size: 11))
-                    .frame(maxWidth: .infinity, minHeight: 28)
-                    .listRowSeparator(.hidden)
-                    .selectionDisabled()
-                }
+                if isOpen { ForEach(g.conversations) { row($0, indent: hasHeading ? 12 : 0) } }
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
-            .environment(\.defaultMinListRowHeight, 24)
-            .background(FlatTable(selection: model.selection))
-            .focused($isFocused)
-            .onAppear { isFocused = true }
-            .onKeyPress(.rightArrow) { model.unfold(true) ? .handled : .ignored }
-            .onKeyPress(.leftArrow) { model.unfold(false) ? .handled : .ignored }
-            .contextMenu(forSelectionType: String.self) { ids in
-                let cs = model.conversations(in: ids)
-                if !cs.isEmpty { ConversationMenu(conversations: cs) }
-            } primaryAction: { ids in
-                if let id = ids.first, ids.count == 1, let g = model.groups.first(where: { $0.id == id }), model.hasHeading(g) { return model.toggleGroup(id) }
-                // Double-clicking a draft opens it for editing.
-                guard let m = model.conversations.first(where: { ids.contains($0.id) })?.latest, m.labels.contains(Label.drafts) else { return }
-                Task { if let d = await model.edit(draft: m) { openWindow(id: "compose", value: model.open(d)) } }
-            }
-            .onDeleteCommand { model.trash() }
-            .overlay {
-                if model.conversations.isEmpty {
-                    Text(model.search.isEmpty ? empty : "No results for “\(model.search)”")
-                        .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+            if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .expiring {
+                Group {
+                    if !model.search.isEmpty, model.serverSearch != model.search.trimmingCharacters(in: .whitespaces) {
+                        Button("Search on Server") { Task { await model.searchServer() } }
+                    } else {
+                        Button("Load Older Mail") { Task { await model.loadOlder() } }
+                    }
                 }
+                .buttonStyle(.link).font(.system(size: 11))
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .listRowSeparator(.hidden)
+                .selectionDisabled()
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 24)
+        .background(FlatTable(selection: model.selection))
+        .focused($isFocused)
+        .onAppear { isFocused = true }
+        .onKeyPress(.rightArrow) { model.unfold(true) ? .handled : .ignored }
+        .onKeyPress(.leftArrow) { model.unfold(false) ? .handled : .ignored }
+        .contextMenu(forSelectionType: String.self) { ids in
+            let cs = model.conversations(in: ids)
+            if !cs.isEmpty { ConversationMenu(conversations: cs) }
+        } primaryAction: { ids in
+            if let id = ids.first, ids.count == 1, let g = model.groups.first(where: { $0.id == id }), model.hasHeading(g) { return model.toggleGroup(id) }
+            // Double-clicking a draft opens it for editing.
+            guard let m = model.conversations.first(where: { ids.contains($0.id) })?.latest, m.labels.contains(Label.drafts) else { return }
+            Task { if let d = await model.edit(draft: m) { openWindow(id: "compose", value: model.open(d)) } }
+        }
+        .onDeleteCommand { model.trash() }
+        .overlay {
+            if model.conversations.isEmpty {
+                Text(model.search.isEmpty ? empty : "No results for “\(model.search)”")
+                    .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
             }
         }
     }

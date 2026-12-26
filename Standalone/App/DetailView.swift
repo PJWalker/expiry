@@ -6,7 +6,9 @@ struct DetailView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let group = model.selectedGroup
         switch model.selected.count {
+        case _ where group != nil: GroupView(group: group!).id(group!.id)
         case 0: Text("No message selected").font(.system(size: 13)).foregroundStyle(.tertiary)
         case 1: ConversationView(conversation: model.selected[0]).id(model.selected[0].id)
         default: Text("\(model.selected.count) conversations selected").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -92,6 +94,62 @@ struct ConversationView: View {
     }
 
     private func isOpen(_ m: MessageRecord) -> Bool { opened.contains(m.id) || conversation.messages.count == 1 }
+}
+
+/// All the mail of a selected group, opened, in the order of the list.
+struct GroupView: View {
+    @Environment(AppModel.self) private var model
+    let group: ConversationGroup
+    @State private var closed: Set<String> = []
+    /// The order when it was selected. Reading mail can re-sort the list, but shouldn't move what's being read.
+    @State private var order: [String: Int] = [:]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(group.title).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
+                    Text("\(group.conversations.count) conversations").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+                ForEach(conversations) { c in
+                    HLine()
+                    Text(c.subject).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                    ForEach(c.messages) { m in
+                        MessageCard(message: m, isOpen: !closed.contains(m.id)) {
+                            if closed.remove(m.id) == nil { closed.insert(m.id) }
+                        }
+                        .modifier(ReadWhenSeen(isUnread: !m.seen) { model.markRead(m) })
+                    }
+                }
+            }
+            .padding(.bottom, 12)
+        }
+        .onAppear { order = Dictionary(group.conversations.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+
+    /// Mail that has arrived since comes first.
+    private var conversations: [Conversation] {
+        group.conversations.enumerated().sorted { (order[$0.element.id] ?? -1, $0.offset) < (order[$1.element.id] ?? -1, $1.offset) }.map(\.element)
+    }
+}
+
+/// Marks a message as read once it has been on screen for a second, so passing over a group leaves it unread.
+private struct ReadWhenSeen: ViewModifier {
+    let isUnread: Bool
+    let read: () -> Void
+    @State private var isVisible = false
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollVisibilityChange(threshold: 0.05) { isVisible = $0 }
+            .task(id: isVisible) {
+                guard isVisible, isUnread else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { read() }
+            }
+    }
 }
 
 struct MessageCard: View {

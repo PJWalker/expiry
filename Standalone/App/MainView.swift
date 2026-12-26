@@ -241,6 +241,7 @@ struct ConversationListView: View {
                             model.toggleGroup(g.id)
                             isFocused = true
                         }, id: g.id, hasLine: !isOpen)
+                        .draggable(g.id)
                     }
                     if isOpen { ForEach(g.conversations) { row($0, indent: hasHeading ? 12 : 0) } }
                 }
@@ -270,6 +271,7 @@ struct ConversationListView: View {
                 let cs = model.conversations(in: ids)
                 if !cs.isEmpty { ConversationMenu(conversations: cs) }
             } primaryAction: { ids in
+                if let id = ids.first, ids.count == 1, let g = model.groups.first(where: { $0.id == id }), model.hasHeading(g) { return model.toggleGroup(id) }
                 // Double-clicking a draft opens it for editing.
                 guard let m = model.conversations.first(where: { ids.contains($0.id) })?.latest, m.labels.contains(Label.drafts) else { return }
                 Task { if let d = await model.edit(draft: m) { openWindow(id: "compose", value: model.open(d)) } }
@@ -330,7 +332,7 @@ struct ConversationListView: View {
 }
 
 /// A sender, day or label. Folded, it lists its newest subjects; open, it is one line above its messages.
-/// Click to fold or unfold it, right-click to act on all of it.
+/// Selecting it shows all its mail. The arrow or a double-click unfolds it.
 struct GroupHeading: View {
     let group: ConversationGroup
     let isOpen: Bool
@@ -341,30 +343,33 @@ struct GroupHeading: View {
     var body: some View {
         let main = isStrong ? Color.white : .primary
         let recent = isOpen ? [] : group.mostRecent(3), more = group.conversations.count - recent.count
-        Button(action: toggle) {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Button(action: toggle) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
-                    .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 7)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(group.title).font(.system(size: 13, weight: group.unread > 0 ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
-                        if isOpen { Text("\(group.conversations.count)") }
-                        Spacer(minLength: 4)
-                        Text(Dates.list(group.newest)).monospacedDigit().fixedSize()
-                    }
-                    ForEach(recent) { c in
-                        Text(c.subject).font(.system(size: 12, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
-                    }
-                    if !isOpen, more > 0 { Text("\(more) more \(more == 1 ? "message" : "messages")…") }
-                }
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 24, height: 16).contentShape(.rect)
             }
-            .font(.system(size: 11)).foregroundStyle(isStrong ? Color.white.opacity(0.8) : .secondary)
-            .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 5)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(isOpen ? "Fold \(group.title)" : "Unfold \(group.title)")
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(group.title).font(.system(size: 13, weight: group.unread > 0 ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
+                    if isOpen { Text("\(group.conversations.count)") }
+                    Spacer(minLength: 4)
+                    Text(Dates.list(group.newest)).monospacedDigit().fixedSize()
+                }
+                ForEach(recent) { c in
+                    Text(c.subject).font(.system(size: 12, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
+                }
+                if !isOpen, more > 0 { Text("\(more) more \(more == 1 ? "message" : "messages")…") }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(group.title), \(group.conversations.count) conversations, \(group.unread) unread")
+            .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(group.title), \(group.conversations.count) conversations, \(group.unread) unread")
-        .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+        .font(.system(size: 11)).foregroundStyle(isStrong ? Color.white.opacity(0.8) : .secondary)
+        .padding(.leading, 4).padding(.trailing, 14).padding(.vertical, 5)
+        .contentShape(.rect)
     }
 }
 

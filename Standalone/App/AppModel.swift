@@ -280,10 +280,23 @@ final class AppModel {
     func hasHeading(_ g: ConversationGroup) -> Bool { grouping != .none && !(grouping == .sender && g.conversations.count == 1) }
     func isOpen(_ g: ConversationGroup) -> Bool { !hasHeading(g) || openGroups.contains(g.id) }
 
-    /// Clicking a heading selects its group as well as unfolding it, so the arrow keys carry on from there.
     func toggleGroup(_ id: String) {
-        if openGroups.remove(id) == nil { openGroups.insert(id) }
-        selection = [id]
+        guard openGroups.remove(id) != nil else { openGroups.insert(id); return }
+        // Folding away the selection moves it to the heading.
+        let hidden = conversations(in: [id]).map(\.id)
+        if !selection.isDisjoint(with: hidden) { selection = selection.subtracting(hidden).union([id]) }
+    }
+
+    /// The group whose heading is the whole selection. The message pane shows all its mail.
+    var selectedGroup: ConversationGroup? {
+        guard selection.count == 1, let id = selection.first else { return nil }
+        return groups.first { $0.id == id && $0.conversations.count > 1 }
+    }
+
+    func markRead(_ m: MessageRecord) {
+        guard !m.seen else { return }
+        store.setSeen([m.id], true)
+        pushChanges()
     }
 
     /// The right and left arrow keys, as in an outline. Left on a conversation goes to its heading.
@@ -444,7 +457,7 @@ final class AppModel {
 
     /// Conversations dragged onto something in the sidebar.
     func drop(_ ids: [String], on place: Place) -> Bool {
-        let dragged = conversations.filter { ids.contains($0.id) }
+        let dragged = conversations(in: Set(ids))
         // Dragging one of several selected conversations takes them all along.
         let all = selected
         let cs = dragged.contains(where: all.contains) ? all : dragged

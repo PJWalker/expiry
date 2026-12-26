@@ -1,5 +1,7 @@
 # Mail Expiry (untested)
 
+> There is also a standalone mail app built around the same idea, which doesn't need Mail: see [Standalone](Standalone/README.md).
+
 Every new Inbox message is assessed by Apple's on-device model (Apple Intelligence, via Foundation Models). The archive date depends on the result:
 
 | Assessment | Example | Archived | Mail color |

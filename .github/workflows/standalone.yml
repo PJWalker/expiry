@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ["Standalone/**", ".github/workflows/standalone.yml"]
   push:
-    branches: ["main", "claude/**"]
+    branches: ["main"]
     paths: ["Standalone/**", ".github/workflows/standalone.yml"]
 permissions:
   contents: read

@@ -13,6 +13,7 @@ struct ComposeView: View {
     @State private var isSent = false
     @State private var problem: String?
     @State private var picksFiles = false
+    @State private var cursor: TextSelection?
     @FocusState private var focus: Field?
     enum Field { case to, cc, bcc, subject, body }
 
@@ -26,8 +27,11 @@ struct ComposeView: View {
             draft = d
             original = d
             showsBcc = !d.bcc.isEmpty
+            // Above the quoted text, as in Mail.
+            cursor = TextSelection(insertionPoint: d.message.body.startIndex)
             focus = d.to.isEmpty ? .to : .body
         }
+        .onChange(of: hasChanges) { if let draft { model.setUnsent(draft.id, hasChanges) } }
         .onDisappear {
             guard !isSent, let draft, hasChanges else { return }
             Task { await model.keep(draft) }
@@ -58,7 +62,7 @@ struct ComposeView: View {
                 }
             }
             .padding(.horizontal, 14)
-            TextEditor(text: d.message.body)
+            TextEditor(text: d.message.body, selection: $cursor)
                 .font(.body).focused($focus, equals: .body)
                 .scrollContentBackground(.hidden).padding(.horizontal, 10).padding(.top, 8)
             if !d.wrappedValue.message.attachments.isEmpty {

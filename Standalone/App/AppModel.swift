@@ -59,6 +59,9 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showsConversations, forKey: "conversations"); selection = []; reload() }
     }
     @ObservationIgnored private var drafts: [UUID: ComposeDraft] = [:]
+    /// Messages with text that is neither sent nor saved. Quitting would lose it.
+    @ObservationIgnored private(set) var unsent: Set<UUID> = []
+    func setUnsent(_ id: UUID, _ on: Bool) { if on { unsent.insert(id) } else { unsent.remove(id) } }
 
     init() {
         isDemo = CommandLine.arguments.contains("--demo")
@@ -103,8 +106,9 @@ final class AppModel {
             // Regular checks…
             Task { [weak self] in
                 while !Task.isCancelled {
-                    await self?.sync(a.id)
-                    try? await Task.sleep(for: .seconds(120))
+                    let signedIn = await self?.sync(a.id) ?? false
+                    // Repeating a refused password quickly can get an account locked.
+                    try? await Task.sleep(for: .seconds(signedIn ? 120 : 1800))
                 }
             },
             // …and at once when the server says something changed.
@@ -116,6 +120,7 @@ final class AppModel {
                         pause = 5
                         await self?.sync(a.id)
                     } catch {
+                        if case MailError.authentication = error { pause = 1800 }
                         try? await Task.sleep(for: .seconds(pause))
                         pause = min(pause * 2, 600)
                     }
@@ -124,8 +129,10 @@ final class AppModel {
         ]
     }
 
-    private func sync(_ id: String, full: Bool = false) async {
-        guard let service = services[id] else { return }
+    /// Returns false if the server refused the password.
+    @discardableResult
+    private func sync(_ id: String, full: Bool = false) async -> Bool {
+        guard let service = services[id] else { return true }
         syncing.insert(id)
         defer { syncing.remove(id) }
         do {
@@ -135,12 +142,14 @@ final class AppModel {
         } catch is CancellationError {
         } catch {
             problems[id] = error.localizedDescription
+            if case MailError.authentication = error { return false }
         }
+        return true
     }
 
     func refresh(full: Bool = false) async {
         await withTaskGroup(of: Void.self) { g in
-            for a in accounts { g.addTask { await self.sync(a.id, full: full) } }
+            for a in accounts { g.addTask { _ = await self.sync(a.id, full: full) } }
         }
         await runExpiry()
     }
@@ -513,6 +522,7 @@ final class AppModel {
         let (m, service) = try finished(d)
         try await service.send(m, replyingTo: d.replyingTo, replacingDraft: d.savedDraft)
         drafts[d.id] = nil
+        unsent.remove(d.id)
         Task { await sync(d.accountID) }
     }
 
@@ -522,6 +532,7 @@ final class AppModel {
         do {
             let (m, service) = try finished(d)
             try await service.saveDraft(m, replacing: d.savedDraft)
+            unsent.remove(d.id)
             await sync(d.accountID)
         } catch {
             drafts[d.id] = d

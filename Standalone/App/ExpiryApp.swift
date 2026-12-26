@@ -4,6 +4,7 @@ import UserNotifications
 
 @main
 struct ExpiryApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -11,7 +12,7 @@ struct ExpiryApp: App {
             MainView()
                 .environment(model)
                 .frame(minWidth: 860, minHeight: 480)
-                .task { await model.start() }
+                .task { delegate.model = model; await model.start() }
         }
         .defaultSize(width: 1240, height: 780)
         .commands { MailCommands(model: model) }
@@ -26,6 +27,20 @@ struct ExpiryApp: App {
         Settings {
             SettingsView().environment(model)
         }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    weak var model: AppModel?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let n = model?.unsent.count, n > 0 else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = n == 1 ? "You have an unsent message." : "You have \(n) unsent messages."
+        a.informativeText = "Close its window first to keep it in Drafts. If you quit now, it will be lost."
+        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: "Quit Anyway")
+        return a.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
     }
 }
 

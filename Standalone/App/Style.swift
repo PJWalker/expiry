@@ -96,21 +96,22 @@ struct FlatTable: NSViewRepresentable {
         DispatchQueue.main.async { [weak marker] in
             var parent = marker?.superview
             while let p = parent {
-                if let table = Self.table(in: p) {
+                if let table = first(NSTableView.self, in: p) {
                     table.selectionHighlightStyle = .none
                     table.intercellSpacing = .zero
+                    table.sizeLastColumnToFit()   // it left room for the gap
                     return
                 }
                 parent = p.superview
             }
         }
     }
+}
 
-    private static func table(in view: NSView) -> NSTableView? {
-        if let t = view as? NSTableView { return t }
-        for s in view.subviews { if let t = table(in: s) { return t } }
-        return nil
-    }
+private func first<T: NSView>(_ type: T.Type, in view: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
+    if let v = view as? T, matches(v) { return v }
+    for s in view.subviews { if let v = first(type, in: s, where: matches) { return v } }
+    return nil
 }
 
 /// The pale rounded field in the middle of the toolbar.
@@ -133,8 +134,14 @@ struct SearchField: View {
         }
         .padding(.horizontal, 5)
         .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
-        .background(isFocused ? Color(nsColor: .textBackgroundColor) : Style.hover, in: .rect(cornerRadius: Style.radius))
+        .background(isFocused ? .clear : Style.hover, in: .rect(cornerRadius: Style.radius))
+        // Opaque, because the line between the columns runs behind it.
+        .background(Style.content, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
-        .onChange(of: model.searchRequests) { isFocused = true }
+        .onChange(of: model.searchRequests) {
+            // SwiftUI can't move the keyboard into the toolbar: setting isFocused does nothing.
+            guard let window = NSApp.keyWindow, let frame = window.contentView?.superview else { return }
+            window.makeFirstResponder(first(NSTextField.self, in: frame, where: \.isEditable))
+        }
     }
 }

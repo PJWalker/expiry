@@ -141,11 +141,11 @@ struct MessageCard: View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
-                    Text(message.from.display).font(.system(size: 13, weight: .semibold))
-                    if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).textSelection(.enabled) }
+                    Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                    if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                     Spacer()
                     if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
-                    Text(isOpen ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary)
+                    Text(isOpen ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
                 }
                 if isOpen {
                     Text("To: " + (message.to + message.cc).map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(2)

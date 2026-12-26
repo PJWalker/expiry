@@ -379,7 +379,7 @@ public enum PlainText {
     }
 
     public static func snippet(_ s: String, limit: Int = 200) -> String {
-        String(s.replacingOccurrences(of: #"[\s\u{200B}\u{200C}\u{034F}\u{00AD}\u{FEFF}]+"#, with: " ", options: .regularExpression)
+        String(s.replacingOccurrences(of: #"[\s\x{200B}\x{200C}\x{034F}\x{00AD}\x{FEFF}]+"#, with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces).prefix(limit))
     }
 
@@ -400,6 +400,7 @@ public enum PlainText {
             s = s.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
         }
         return entities(s).replacingOccurrences(of: #"[ \t]+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #" ?\n ?"#, with: "\n", options: .regularExpression)
     }
 
     static func entities(_ s: String) -> String {

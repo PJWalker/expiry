@@ -96,7 +96,11 @@ final class ParsingTests: XCTestCase {
 
     func testHTMLToText() {
         XCTAssertEqual(PlainText.extract(MIMEPart.parse(Data("Content-Type: text/html\r\n\r\n<style>p{}</style><p>Tom &amp; J&#233;r&ocirc;me</p><p>Hi</p><style>cut".utf8))),
-                       "Tom & Jér&ocirc;me\nHi".replacingOccurrences(of: "\n", with: "\n "))
+                       "Tom & Jér&ocirc;me\nHi")
+    }
+
+    func testSnippetIsOneLine() {
+        XCTAssertEqual(PlainText.snippet("Hi Sam,\n\n\u{200B}\u{034F} \u{FEFF}Here is\r\n the draft."), "Hi Sam, Here is the draft.")
     }
 
     func testOutgoingRoundTrip() {

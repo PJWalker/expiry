@@ -64,6 +64,14 @@ struct MailCommands: Commands {
         if let draft { openWindow(id: "compose", value: model.open(draft)) }
     }
 
+    /// Commands with a shortcut check this when they run instead of being greyed out: SwiftUI doesn't refresh
+    /// that until a menu is opened, and until then the shortcuts did nothing.
+    private var isInFront: Bool { NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") == true }
+
+    private func onSelection(_ action: () -> Void) {
+        if isInFront, !model.selected.isEmpty { action() } else { NSSound.beep() }
+    }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Message") { compose(model.newDraft()) }.keyboardShortcut("n")
@@ -74,8 +82,8 @@ struct MailCommands: Commands {
                 .keyboardShortcut("s", modifiers: [.command, .control])
         }
         CommandGroup(after: .textEditing) {
-            Button("Search Mail") { model.searchRequests += 1 }.keyboardShortcut("f", modifiers: [.command, .option])
-                .disabled(isMailWindow != true)
+            Button("Search Mail") { if isInFront { model.searchRequests += 1 } }
+                .keyboardShortcut("f", modifiers: [.command, .option])
         }
         CommandGroup(after: .toolbar) {
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }
@@ -92,18 +100,18 @@ struct MailCommands: Commands {
         }
         CommandMenu("Message") {
             let none = model.selected.isEmpty || isMailWindow != true
-            Button("Reply") { compose(model.reply(all: false)) }.keyboardShortcut("r").disabled(none)
-            Button("Reply All") { compose(model.reply(all: true)) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(none)
-            Button("Forward") { Task { compose(await model.forward()) } }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(none)
+            Button("Reply") { onSelection { compose(model.reply(all: false)) } }.keyboardShortcut("r")
+            Button("Reply All") { onSelection { compose(model.reply(all: true)) } }.keyboardShortcut("r", modifiers: [.command, .shift])
+            Button("Forward") { onSelection { Task { compose(await model.forward()) } } }.keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
-            Button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread") { model.toggleRead() }
-                .keyboardShortcut("u", modifiers: [.command, .shift]).disabled(none)
-            Button(model.selectionIsFlagged ? "Unflag" : "Flag") { model.toggleFlag() }
-                .keyboardShortcut("l", modifiers: [.command, .shift]).disabled(none)
-            Button(model.selectionIsJunk ? "Not Junk" : "Move to Junk") { model.junk() }
-                .keyboardShortcut("j", modifiers: [.command, .shift]).disabled(none)
+            Button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread") { onSelection { model.toggleRead() } }
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+            Button(model.selectionIsFlagged ? "Unflag" : "Flag") { onSelection { model.toggleFlag() } }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+            Button(model.selectionIsJunk ? "Not Junk" : "Move to Junk") { onSelection { model.junk() } }
+                .keyboardShortcut("j", modifiers: [.command, .shift])
             Divider()
-            Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.command, .control]).disabled(none)
+            Button("Archive") { onSelection { model.archive() } }.keyboardShortcut("a", modifiers: [.command, .control])
             Button("Move to Inbox") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
             // No ⌘⌫ here: while typing in the search field it means "delete to the start of the line".
             Button("Delete") { model.trash() }.disabled(none)

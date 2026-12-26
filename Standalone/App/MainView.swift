@@ -274,6 +274,7 @@ struct ConversationListView: View {
             .environment(\.defaultMinListRowHeight, 24)
             .background(FlatTable())
             .focused($isFocused)
+            .onAppear { isFocused = true }
             .contextMenu(forSelectionType: String.self) { ids in
                 let cs = model.conversations.filter { ids.contains($0.id) }
                 if !cs.isEmpty { ConversationMenu(conversations: cs) }

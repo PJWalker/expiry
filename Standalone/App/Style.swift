@@ -108,9 +108,9 @@ struct FlatTable: NSViewRepresentable {
     }
 }
 
-private func first<T: NSView>(_ type: T.Type, in view: NSView, where matches: (T) -> Bool = { _ in true }) -> T? {
-    if let v = view as? T, matches(v) { return v }
-    for s in view.subviews { if let v = first(type, in: s, where: matches) { return v } }
+private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+    if let v = view as? T { return v }
+    for s in view.subviews { if let v = first(type, in: s) { return v } }
     return nil
 }
 
@@ -133,7 +133,7 @@ struct SearchField: View {
         }
         .padding(.horizontal, 5)
         .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
-        .background(isFocused ? .clear : Style.hover, in: .rect(cornerRadius: Style.radius))
+        .background(isFocused ? Style.content : Style.hover, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
     }
 }
@@ -168,7 +168,8 @@ private struct PlainTextField: NSViewRepresentable {
             switch command {
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.text = ""
-                control.window?.makeFirstResponder(nil)
+                // Back to the message list, so the arrow keys work.
+                control.window?.makeFirstResponder(control.window?.contentView.flatMap { first(NSTableView.self, in: $0) })
             case #selector(NSResponder.insertNewline(_:)):
                 parent.submit()
             default: return false

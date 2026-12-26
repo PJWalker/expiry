@@ -1,0 +1,554 @@
+import AppKit
+import MailCore
+import SwiftUI
+import UserNotifications
+
+/// A message being written, in its own window.
+struct ComposeDraft: Identifiable {
+    let id = UUID()
+    var message: OutgoingMessage
+    var accountID: String
+    var to = ""
+    var cc = ""
+    var bcc = ""
+    var replyingTo: String?      // row of the message being answered
+    var savedDraft: String?      // row of the draft being edited
+}
+
+/// A date the user is choosing, for a due date or an expiry.
+struct DatePrompt: Identifiable {
+    enum Kind { case due, expiry }
+    let id = UUID()
+    var kind: Kind
+    var conversations: [Conversation]
+}
+
+@MainActor @Observable
+final class AppModel {
+    struct Place: Hashable, Codable {
+        var accountID: String?   // nil = all accounts
+        var view: MailView
+    }
+
+    let store: MailStore
+    let isDemo: Bool
+    private let engine: ExpiryEngine
+    private let assessor = OnDeviceAssessor()
+    @ObservationIgnored private var services: [String: SyncService] = [:]
+    @ObservationIgnored private var loops: [String: [Task<Void, Never>]] = [:]
+    @ObservationIgnored private var expiryLoop: Task<Void, Never>?
+    @ObservationIgnored private var syncSoon: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var reloadPending = false
+    @ObservationIgnored weak var undoManager: UndoManager?
+
+    // Shown by the views
+    private(set) var accounts: [Account] = []
+    private(set) var conversations: [Conversation] = []
+    private(set) var counts: [Place: Int] = [:]
+    private(set) var revision = 0
+    private(set) var syncing: Set<String> = []
+    private(set) var problems: [String: String] = [:]     // account id, or "expiry"
+    private(set) var isAssessing = false
+    var alert: String?
+    var datePrompt: DatePrompt?
+    var place: Place? = Place(accountID: nil, view: .inbox) { didSet { if place != oldValue { selection = []; serverSearch = ""; reload() } } }
+    var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
+    var search = "" { didSet { if search != oldValue { reload() } } }
+    private(set) var serverSearch = ""
+    var showsConversations = UserDefaults.standard.object(forKey: "conversations") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsConversations, forKey: "conversations"); selection = []; reload() }
+    }
+    @ObservationIgnored private var drafts: [UUID: ComposeDraft] = [:]
+
+    init() {
+        isDemo = CommandLine.arguments.contains("--demo")
+        let dir = isDemo
+            ? FileManager.default.temporaryDirectory.appendingPathComponent("expiry-demo-\(UUID().uuidString)")
+            : URL.applicationSupportDirectory.appendingPathComponent("Expiry", isDirectory: true)
+        do { store = try MailStore(directory: dir) } catch {
+            // Without its database the app can't do anything useful, and guessing could lose data.
+            let a = NSAlert()
+            a.messageText = "Expiry can't open its mail database."
+            a.informativeText = error.localizedDescription
+            a.runModal()
+            exit(1)
+        }
+        store.loggingEnabled = UserDefaults.standard.object(forKey: "logDecisions") as? Bool ?? true
+        engine = ExpiryEngine(store: store, assessor: assessor)
+        if isDemo { DemoData.fill(store) }
+        reload()
+    }
+
+    // MARK: Running
+
+    func start() async {
+        store.onChange { [weak self] in Task { @MainActor in self?.scheduleReload() } }
+        guard !isDemo, expiryLoop == nil else { return }
+        for a in accounts { startSync(a) }
+        expiryLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.runExpiry()
+                try? await Task.sleep(for: .seconds(300))
+            }
+        }
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+    }
+
+    private func startSync(_ a: Account) {
+        guard !isDemo, loops[a.id] == nil else { return }
+        let service = SyncService(account: a, store: store, password: { try Keychain.password(for: a.id) })
+        services[a.id] = service
+        loops[a.id] = [
+            // Regular checks…
+            Task { [weak self] in
+                while !Task.isCancelled {
+                    await self?.sync(a.id)
+                    try? await Task.sleep(for: .seconds(120))
+                }
+            },
+            // …and at once when the server says something changed.
+            Task { [weak self] in
+                var pause = 5.0
+                while !Task.isCancelled {
+                    do {
+                        try await service.waitForInboxChange()
+                        pause = 5
+                        await self?.sync(a.id)
+                    } catch {
+                        try? await Task.sleep(for: .seconds(pause))
+                        pause = min(pause * 2, 600)
+                    }
+                }
+            },
+        ]
+    }
+
+    private func sync(_ id: String, full: Bool = false) async {
+        guard let service = services[id] else { return }
+        syncing.insert(id)
+        defer { syncing.remove(id) }
+        do {
+            let new = try await service.sync(full: full)
+            problems[id] = nil
+            if !new.isEmpty { notify(new); await runExpiry() }
+        } catch is CancellationError {
+        } catch {
+            problems[id] = error.localizedDescription
+        }
+    }
+
+    func refresh(full: Bool = false) async {
+        await withTaskGroup(of: Void.self) { g in
+            for a in accounts { g.addTask { await self.sync(a.id, full: full) } }
+        }
+        await runExpiry()
+    }
+
+    /// Sends the user's changes shortly after they happen. A short pause lets several go together.
+    private func pushChanges() {
+        guard !isDemo else { return }
+        for a in accounts where !store.ops(for: a.id).isEmpty && syncSoon[a.id] == nil {
+            syncSoon[a.id] = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.syncSoon[a.id] = nil
+                await self?.sync(a.id)
+            }
+        }
+    }
+
+    func runExpiry() async {
+        guard !isDemo, !isAssessing else { return }
+        isAssessing = true
+        problems["expiry"] = await engine.run()
+        isAssessing = false
+        pushChanges()
+    }
+
+    func assessExisting(days: Int?) async {
+        engine.assessExisting(since: days.map { Date().addingTimeInterval(-Double($0) * 86_400) })
+        await runExpiry()
+    }
+
+    private func notify(_ new: [MessageRecord]) {
+        for m in new.prefix(4) {
+            let c = UNMutableNotificationContent()
+            c.title = m.from.display
+            c.subtitle = m.subject
+            c.body = String(m.snippet.prefix(120))
+            c.sound = .default
+            c.threadIdentifier = m.threadKey
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: m.id, content: c, trigger: nil))
+        }
+    }
+
+    // MARK: List
+
+    private func scheduleReload() {
+        guard !reloadPending else { return }
+        reloadPending = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            reloadPending = false
+            reload()
+        }
+    }
+
+    private func reload() {
+        accounts = store.accounts
+        let all = store.allMessages()
+        if let place {
+            let words = search.trimmingCharacters(in: .whitespaces)
+            // As in Gmail, a search covers all mail, not just what's on screen.
+            let view: MailView = words.isEmpty || place.view == .trash || place.view == .junk ? place.view : .all
+            var list = Conversation.group(all, in: view, accountID: place.accountID, matching: words)
+            if !showsConversations {
+                list = list.flatMap { c in
+                    c.matching.map { Conversation(id: c.id + "|" + $0.id, accountID: c.accountID, messages: [$0], matching: [$0]) }
+                }.sorted { $0.latest.received > $1.latest.received }
+            }
+            conversations = list
+        } else {
+            conversations = []
+        }
+        let ids = Set(conversations.map(\.id))
+        if !selection.isSubset(of: ids) { selection.formIntersection(ids) }
+
+        var counts: [Place: Int] = [:]
+        for m in all where !m.isHidden {
+            var places: [MailView] = []
+            if m.isInInbox, !m.seen { places.append(.inbox) }
+            if m.labels.contains(Label.drafts) { places.append(.drafts) }
+            if m.due != nil { places.append(.due) }
+            if m.expiresAt != nil { places.append(.expiring) }
+            if !m.seen { places += m.userLabels.map(MailView.label) }
+            for v in places {
+                counts[Place(accountID: nil, view: v), default: 0] += 1
+                counts[Place(accountID: m.accountID, view: v), default: 0] += 1
+            }
+        }
+        self.counts = counts
+        let unread = counts[Place(accountID: nil, view: .inbox)] ?? 0
+        NSApplication.shared.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
+        revision += 1
+    }
+
+    func select(_ p: Place) { search = ""; place = p }
+
+    var selected: [Conversation] { conversations.filter { selection.contains($0.id) } }
+    var ownAddresses: Set<String> { Set(accounts.map { $0.address.email.lowercased() }) }
+
+    func labels(of accountID: String) -> [String] {
+        store.state(accountID).mailboxes.filter { $0.role == nil && $0.selectable && Label.isUser($0.name) }.map(\.name)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func isGmail(_ accountID: String) -> Bool { store.state(accountID).isGmail }
+
+    /// Opening a conversation marks it as read, as in Mail.
+    private func selectionChanged() {
+        guard selection.count == 1, let c = selected.first else { return }
+        let unread = c.messages.filter { !$0.seen }.map(\.id)
+        if !unread.isEmpty { store.setSeen(unread, true); pushChanges() }
+    }
+
+    func searchServer() async {
+        let text = search.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty, !isDemo else { return }
+        serverSearch = text
+        for a in accounts where place?.accountID == nil || place?.accountID == a.id {
+            do { try await services[a.id]?.search(text) } catch { problems[a.id] = error.localizedDescription }
+        }
+    }
+
+    func loadOlder() async {
+        for a in accounts where place?.accountID == nil || place?.accountID == a.id {
+            syncing.insert(a.id)
+            do { try await services[a.id]?.loadOlder() } catch { problems[a.id] = error.localizedDescription }
+            syncing.remove(a.id)
+        }
+    }
+
+    // MARK: Actions
+
+    var selectionIsUnread: Bool { selected.contains(where: \.isUnread) }
+    var selectionIsFlagged: Bool { !selected.isEmpty && selected.allSatisfy(\.isFlagged) }
+    var selectionIsJunk: Bool { place?.view == .junk }
+    var selectionIsInInbox: Bool { selected.contains { $0.messages.contains(where: \.isInInbox) } }
+
+    /// Runs a change that can be undone with ⌘Z.
+    private func change(_ name: String, _ ids: [String], _ body: ([String]) -> Void) {
+        guard !ids.isEmpty else { return }
+        let before = ids.compactMap(store.message)
+        body(ids)
+        registerUndo(name, before)
+        reload()
+        pushChanges()
+    }
+
+    private func registerUndo(_ name: String, _ before: [MessageRecord]) {
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                let now = before.compactMap { model.store.message($0.id) }
+                model.store.restore(before)
+                model.registerUndo(name, now)   // becomes Redo
+                model.reload()
+                model.pushChanges()
+            }
+        }
+        undoManager?.setActionName(name)
+    }
+
+    /// Selects the next conversation when the selected ones leave the list, as Mail does.
+    private func leaving(_ cs: [Conversation], _ action: () -> Void) {
+        let ids = Set(cs.map(\.id))
+        let wasSelected = !selection.isDisjoint(with: ids)
+        var next: String?
+        if wasSelected, let last = conversations.lastIndex(where: { ids.contains($0.id) }) {
+            next = conversations[(last + 1)...].first?.id ?? conversations[..<last].last { !ids.contains($0.id) }?.id
+        }
+        action()
+        guard wasSelected, conversations.allSatisfy({ !ids.contains($0.id) }) else { return }
+        selection = next.map { [$0] } ?? []
+    }
+
+    func archive(_ cs: [Conversation]? = nil) {
+        let cs = cs ?? selected
+        leaving(cs) { change("Archive", cs.flatMap(\.messages).filter(\.isInInbox).map(\.id)) { store.archive($0) } }
+    }
+
+    func trash(_ cs: [Conversation]? = nil) {
+        let cs = cs ?? selected
+        leaving(cs) { change("Delete", cs.flatMap(\.messages).map(\.id)) { store.trash($0) } }
+    }
+
+    func junk(_ cs: [Conversation]? = nil) {
+        if selectionIsJunk { return moveToInbox(cs) }
+        let cs = cs ?? selected
+        // Your own replies in the conversation aren't junk.
+        let ids = cs.flatMap(\.messages).filter { !ownAddresses.contains($0.from.email.lowercased()) }.map(\.id)
+        leaving(cs) { change("Move to Junk", ids) { store.junk($0) } }
+    }
+
+    func moveToInbox(_ cs: [Conversation]? = nil) {
+        let cs = cs ?? selected
+        leaving(cs) { change("Move to Inbox", cs.flatMap(\.matching).map(\.id)) { store.moveToInbox($0) } }
+    }
+
+    func toggleRead(_ cs: [Conversation]? = nil) {
+        let cs = cs ?? selected
+        let read = cs.contains(where: \.isUnread)
+        // Marking as unread concerns the newest message only.
+        let ids = read ? cs.flatMap(\.messages).map(\.id) : cs.map(\.latest.id)
+        change(read ? "Mark as Read" : "Mark as Unread", ids) { store.setSeen($0, read) }
+    }
+
+    func toggleFlag(_ cs: [Conversation]? = nil) {
+        let cs = cs ?? selected
+        let on = !cs.allSatisfy(\.isFlagged)
+        // A flag keeps mail from expiring, so it goes on every Inbox message in the conversation.
+        let ids = cs.flatMap { c in on ? Set(c.messages.filter(\.isInInbox) + [c.latest]).map(\.id) : c.messages.map(\.id) }
+        change(on ? "Flag" : "Unflag", ids) { store.setFlagged($0, on) }
+    }
+
+    func setLabel(_ label: String, on: Bool, _ cs: [Conversation]) {
+        change(on ? "Add Label" : "Remove Label", cs.flatMap(\.messages).map(\.id)) { store.setLabel($0, label, on) }
+    }
+
+    func move(_ cs: [Conversation], to label: String) {
+        leaving(cs) { change("Move", cs.flatMap(\.matching).map(\.id)) { store.move($0, toLabel: label) } }
+    }
+
+    /// Conversations dragged onto something in the sidebar.
+    func drop(_ ids: [String], on place: Place) -> Bool {
+        let dragged = conversations.filter { ids.contains($0.id) }
+        // Dragging one of several selected conversations takes them all along.
+        let cs = dragged.contains { selection.contains($0.id) } ? selected : dragged
+        guard !cs.isEmpty, place.accountID == nil || cs.allSatisfy({ $0.accountID == place.accountID }) else { return false }
+        switch place.view {
+        case .inbox: moveToInbox(cs)
+        case .all: archive(cs)
+        case .trash: trash(cs)
+        case .junk: junk(cs)
+        case .flagged: if !cs.allSatisfy(\.isFlagged) { toggleFlag(cs) }
+        case .label(let l): move(cs, to: l)
+        default: return false
+        }
+        return true
+    }
+
+    func createLabel(_ name: String, accountID: String, then cs: [Conversation]) async {
+        do {
+            try await services[accountID]?.createLabel(name)
+            if isGmail(accountID) { setLabel(name, on: true, cs) } else { move(cs, to: name) }
+        } catch { alert = error.localizedDescription }
+    }
+
+    private func inboxIDs(_ cs: [Conversation]) -> [String] {
+        let ids = cs.flatMap(\.messages).filter(\.isInInbox).map(\.id)
+        return ids.isEmpty ? cs.map(\.latest.id) : ids
+    }
+
+    func setExpiry(_ cs: [Conversation], _ category: Expiry.Category, until: Date? = nil) {
+        change("Change Expiry", inboxIDs(cs)) { store.overrideExpiry($0, category, until: until) }
+        if category == .unassessed { Task { await runExpiry() } }
+    }
+
+    func setDue(_ cs: [Conversation], _ date: Date?) {
+        change(date == nil ? "Remove Due Date" : "Set Due Date", date == nil ? cs.flatMap(\.messages).map(\.id) : inboxIDs(cs)) { store.setDue($0, date) }
+    }
+
+    /// Applies to this sender's mail from now on, and to what's in the Inbox.
+    func setSender(_ address: String, _ outcome: Rule.Outcome) {
+        store.setSenderRule(address, outcome: outcome)
+        let ids = store.messages { $0.isInInbox && $0.from.email.lowercased() == address.lowercased() && $0.expiry?.source != .user && $0.expiry != nil }.map(\.id)
+        store.update(where: { ids.contains($0.id) }) { $0.expiry = Expiry() }
+        Task { await runExpiry() }
+    }
+
+    // MARK: Reading
+
+    func content(of m: MessageRecord) async throws -> MIMEPart.Content {
+        let data: Data
+        if let local = store.body(of: m.id) { data = local }
+        else if let service = services[m.accountID] { data = try await service.loadBody(m.id) }
+        else { throw MailError.missing("This message hasn't been downloaded.") }
+        return await Task.detached { MIMEPart.parse(data).content }.value
+    }
+
+    // MARK: Writing
+
+    func newDraft(to: String = "", subject: String = "", body: String = "") -> ComposeDraft? {
+        guard let a = accounts.first(where: { $0.id == place?.accountID }) ?? accounts.first else { return nil }
+        var d = ComposeDraft(message: OutgoingMessage(from: a.address), accountID: a.id)
+        d.to = to
+        d.message.subject = subject
+        d.message.body = body
+        return d
+    }
+
+    func open(_ d: ComposeDraft) -> UUID { drafts[d.id] = d; return d.id }
+    func draft(_ id: UUID) -> ComposeDraft? { drafts[id] }
+
+    /// The message a reply answers: the newest one that isn't a draft.
+    private func target(_ m: MessageRecord?) -> MessageRecord? {
+        m ?? selected.first.flatMap { c in c.messages.last { !$0.labels.contains(Label.drafts) } ?? c.messages.last }
+    }
+
+    func reply(to message: MessageRecord? = nil, all: Bool) -> ComposeDraft? {
+        guard let m = target(message), let a = accounts.first(where: { $0.id == m.accountID }) else { return nil }
+        var d = ComposeDraft(message: OutgoingMessage(from: a.address), accountID: a.id)
+        let own = a.address.email.lowercased()
+        let isMine = m.from.email.lowercased() == own
+        let to = isMine ? m.to : (m.replyTo.isEmpty ? [m.from] : m.replyTo)
+        d.to = to.map(\.full).joined(separator: ", ")
+        if all {
+            let taken = Set(to.map { $0.email.lowercased() } + [own])
+            d.cc = ((isMine ? [] : m.to) + m.cc).filter { !taken.contains($0.email.lowercased()) }.map(\.full).joined(separator: ", ")
+        }
+        d.message.subject = m.subject.lowercased().hasPrefix("re:") ? m.subject : "Re: \(m.subject)"
+        d.message.inReplyTo = m.messageID.isEmpty ? nil : m.messageID
+        d.message.references = Array((m.references + [m.messageID]).filter { !$0.isEmpty }.suffix(20))
+        let quoted = store.text(of: m, limit: 50_000).split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n")
+        d.message.body = "\n\nOn \(m.received.formatted(date: .abbreviated, time: .shortened)), \(m.from.full) wrote:\n\n\(quoted)\n"
+        d.replyingTo = m.id
+        return d
+    }
+
+    func forward(_ message: MessageRecord? = nil) async -> ComposeDraft? {
+        guard let m = target(message), let a = accounts.first(where: { $0.id == m.accountID }) else { return nil }
+        var d = ComposeDraft(message: OutgoingMessage(from: a.address), accountID: a.id)
+        d.message.subject = m.subject.lowercased().hasPrefix("fwd:") ? m.subject : "Fwd: \(m.subject)"
+        do {
+            d.message.attachments = try await content(of: m).attachments.map {
+                .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded)
+            }
+        } catch { alert = "The attachments couldn't be included: \(error.localizedDescription)" }
+        d.message.body = """
+
+
+        Begin forwarded message:
+
+        From: \(m.from.full)
+        Subject: \(m.subject)
+        Date: \(m.received.formatted(date: .long, time: .shortened))
+        To: \(m.to.map(\.full).joined(separator: ", "))
+
+        \(store.text(of: m, limit: 200_000))
+
+        """
+        return d
+    }
+
+    func edit(draft m: MessageRecord) async -> ComposeDraft? {
+        guard let a = accounts.first(where: { $0.id == m.accountID }) else { return nil }
+        do {
+            _ = try await content(of: m)
+            guard let raw = store.body(of: m.id) else { return nil }
+            let part = MIMEPart.parse(raw), c = part.content
+            var d = ComposeDraft(message: OutgoingMessage(from: a.address), accountID: a.id)
+            d.to = m.to.map(\.full).joined(separator: ", ")
+            d.cc = m.cc.map(\.full).joined(separator: ", ")
+            d.bcc = Address.parseList(part.header("Bcc") ?? "").map(\.full).joined(separator: ", ")
+            d.message.subject = m.subject
+            d.message.body = PlainText.extract(part)
+            d.message.references = m.references
+            d.message.inReplyTo = m.references.last
+            d.message.attachments = c.attachments.map { .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded) }
+            d.savedDraft = m.id
+            return d
+        } catch { alert = error.localizedDescription; return nil }
+    }
+
+    private func finished(_ d: ComposeDraft) throws -> (OutgoingMessage, SyncService) {
+        guard let a = accounts.first(where: { $0.id == d.accountID }) else { throw MailError.missing("Choose an account to send from.") }
+        guard let s = services[a.id] else { throw MailError.missing("Sending isn't possible in the demo.") }
+        var m = d.message
+        m.from = a.address
+        m.to = Address.parseList(d.to); m.cc = Address.parseList(d.cc); m.bcc = Address.parseList(d.bcc)
+        return (m, s)
+    }
+
+    func send(_ d: ComposeDraft) async throws {
+        let (m, service) = try finished(d)
+        try await service.send(m, replyingTo: d.replyingTo, replacingDraft: d.savedDraft)
+        drafts[d.id] = nil
+        Task { await sync(d.accountID) }
+    }
+
+    /// Closing a message that wasn't sent keeps it in Drafts, as Gmail does.
+    func keep(_ d: ComposeDraft) async {
+        drafts[d.id] = nil
+        do {
+            let (m, service) = try finished(d)
+            try await service.saveDraft(m, replacing: d.savedDraft)
+            await sync(d.accountID)
+        } catch {
+            drafts[d.id] = d
+            alert = "“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)"
+            unsaved.append(d.id)
+        }
+    }
+    /// Messages that couldn't be saved. They can be opened again from the alert.
+    var unsaved: [UUID] = []
+
+    // MARK: Accounts
+
+    func add(_ a: Account, password: String) async throws {
+        try await SyncService.verify(a, password: password)
+        try Keychain.set(password, for: a.id)
+        store.saveAccount(a)
+        reload()
+        startSync(a)
+    }
+
+    func remove(_ a: Account) {
+        loops.removeValue(forKey: a.id)?.forEach { $0.cancel() }
+        let service = services.removeValue(forKey: a.id)
+        Task { await service?.disconnect() }
+        Keychain.remove(a.id)
+        store.removeAccount(a.id)
+        problems[a.id] = nil
+        if place?.accountID == a.id { place = Place(accountID: nil, view: .inbox) }
+        reload()
+    }
+}

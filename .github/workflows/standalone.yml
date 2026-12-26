@@ -31,6 +31,7 @@ jobs:
           listen = 127.0.0.1
           ssl = no
           auth_allow_cleartext = yes
+          default_vsz_limit = 0
           default_internal_user = $(id -un)
           default_internal_group = $(id -gn)
           default_login_user = $(id -un)
@@ -68,3 +69,30 @@ jobs:
       - name: Server log
         if: failure()
         run: sudo tail -50 /tmp/dovecot/log
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install --quiet xcodegen
+      - name: Build
+        shell: bash -eo pipefail {0}
+        run: |
+          cd Standalone && xcodegen
+          xcodebuild -project Expiry.xcodeproj -scheme Expiry -destination 'platform=macOS' -derivedDataPath build \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build 2>&1 | grep -E 'error:|warning:|BUILD|failed' | sort -u | tail -80
+      - name: Open it with demo mail
+        run: |
+          APP=Standalone/build/Build/Products/Debug/Expiry.app/Contents/MacOS/Expiry
+          "$APP" --demo > /tmp/app.log 2>&1 &
+          PID=$!
+          sleep 20
+          screencapture -x /tmp/window.png || true
+          kill -0 $PID || (cat /tmp/app.log; exit 1)
+          tail -20 /tmp/app.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: /tmp/*.png
+          if-no-files-found: ignore

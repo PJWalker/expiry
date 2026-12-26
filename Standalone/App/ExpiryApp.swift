@@ -1,0 +1,100 @@
+import MailCore
+import SwiftUI
+import UserNotifications
+
+@main
+struct ExpiryApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("Expiry", id: "main") {
+            MainView()
+                .environment(model)
+                .frame(minWidth: 860, minHeight: 480)
+                .task { await model.start() }
+        }
+        .defaultSize(width: 1240, height: 780)
+        .commands { MailCommands(model: model) }
+
+        WindowGroup("New Message", id: "compose", for: UUID.self) { $id in
+            ComposeView(id: id).environment(model)
+        }
+        .defaultSize(width: 660, height: 540)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
+        Settings {
+            SettingsView().environment(model)
+        }
+    }
+}
+
+/// Menus and shortcuts follow Mail.
+struct MailCommands: Commands {
+    @Bindable var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    private func compose(_ draft: ComposeDraft?) {
+        if let draft { openWindow(id: "compose", value: model.open(draft)) }
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("New Message") { compose(model.newDraft()) }.keyboardShortcut("n")
+                .disabled(model.accounts.isEmpty)
+        }
+        CommandGroup(after: .toolbar) {
+            Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }
+            Divider()
+        }
+        CommandMenu("Mailbox") {
+            Button("Get All New Mail") { Task { await model.refresh(full: true) } }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button("Assess Inbox Now") { Task { await model.runExpiry() } }
+            Divider()
+            ForEach(Array(MailView.favorites.enumerated()), id: \.offset) { i, view in
+                Button("Go to \(view.title)") { model.select(.init(accountID: nil, view: view)) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+            }
+        }
+        CommandMenu("Message") {
+            let none = model.selected.isEmpty
+            Button("Reply") { compose(model.reply(all: false)) }.keyboardShortcut("r").disabled(none)
+            Button("Reply All") { compose(model.reply(all: true)) }.keyboardShortcut("r", modifiers: [.command, .shift]).disabled(none)
+            Button("Forward") { Task { compose(await model.forward()) } }.keyboardShortcut("f", modifiers: [.command, .shift]).disabled(none)
+            Divider()
+            Button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread") { model.toggleRead() }
+                .keyboardShortcut("u", modifiers: [.command, .shift]).disabled(none)
+            Button(model.selectionIsFlagged ? "Unflag" : "Flag") { model.toggleFlag() }
+                .keyboardShortcut("l", modifiers: [.command, .shift]).disabled(none)
+            Button(model.selectionIsJunk ? "Not Junk" : "Move to Junk") { model.junk() }
+                .keyboardShortcut("j", modifiers: [.command, .shift]).disabled(none)
+            Divider()
+            Button("Archive") { model.archive() }.keyboardShortcut("a", modifiers: [.command, .control]).disabled(none)
+            Button("Move to Inbox") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
+            Button("Delete") { model.trash() }.keyboardShortcut(.delete, modifiers: .command).disabled(none)
+            Divider()
+            Menu("Expiry") { ExpiryMenu(conversations: model.selected) }.disabled(none)
+            Menu("Due Date") { DueMenu(conversations: model.selected) }.disabled(none)
+        }
+    }
+}
+
+extension MailView {
+    static let favorites: [MailView] = [.inbox, .flagged, .due, .expiring, .drafts, .sent, .all]
+
+    var icon: String {
+        switch self {
+        case .inbox: "tray"
+        case .flagged: "flag"
+        case .due: "calendar"
+        case .expiring: "hourglass"
+        case .expired: "hourglass.bottomhalf.filled"
+        case .sent: "paperplane"
+        case .drafts: "doc"
+        case .all: "tray.full"
+        case .junk: "xmark.bin"
+        case .trash: "trash"
+        case .label: "tag"
+        }
+    }
+}

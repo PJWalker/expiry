@@ -1,0 +1,49 @@
+# Generate the Xcode project with: brew install xcodegen && xcodegen
+name: Expiry
+options:
+  bundleIdPrefix: com.example.expiry
+  deploymentTarget:
+    macOS: "26.0"   # the on-device model needs macOS 26
+settings:
+  base:
+    DEVELOPMENT_TEAM: JKTY8WVAP5
+    SWIFT_VERSION: "5.9"
+    ENABLE_HARDENED_RUNTIME: YES
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  MailCore:
+    path: MailCore
+targets:
+  Expiry:
+    type: application
+    platform: macOS
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.expiry.mail
+    info:
+      path: App/Info.plist
+      properties:
+        LSApplicationCategoryType: public.app-category.productivity
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: Email address
+            CFBundleTypeRole: Editor
+            CFBundleURLSchemes: [mailto]
+    entitlements:
+      path: App/Expiry.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.files.user-selected.read-write: true
+    dependencies:
+      - package: MailCore
+      - sdk: FoundationModels.framework
+schemes:
+  Expiry:
+    build:
+      targets: {Expiry: all}
+    run:
+      config: Debug

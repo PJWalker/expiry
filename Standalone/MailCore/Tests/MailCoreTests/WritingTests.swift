@@ -134,6 +134,8 @@ final class RichTextTests: XCTestCase {
         v.insertText(" now", replacementRange: v.selectedRange())
         XCTAssertTrue(html(v).hasSuffix("</a> now</div>"), html(v))
         v.setSelectedRange(NSRange(location: 5, length: 0))
+        XCTAssertEqual(RichTextEditing.linkTarget(v).range, NSRange(location: 4, length: 4))
+        XCTAssertEqual(RichTextEditing.linkTarget(v).link, "https://example.com")
         XCTAssertTrue(RichTextEditing.setLink(v, ""))
         XCTAssertFalse(RichText.isFormatted(v.textStorage!))
         v.setSelectedRange(NSRange(location: 0, length: 0))

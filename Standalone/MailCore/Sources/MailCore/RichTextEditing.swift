@@ -66,16 +66,21 @@ public enum RichTextEditing {
         replace(v, r, new, select: r)
     }
 
+    /// The text a link is for, and where it leads now. With only the insertion point in a link, the whole link is meant.
+    public static func linkTarget(_ v: NSTextView) -> (range: NSRange, link: String?) {
+        var r = v.selectedRange()
+        guard let storage = v.textStorage, r.location < storage.length, let value = storage.attribute(.link, at: r.location, effectiveRange: nil) else { return (r, nil) }
+        if r.length == 0 { _ = storage.attribute(.link, at: r.location, longestEffectiveRange: &r, in: NSRange(location: 0, length: storage.length)) }
+        return (r, (value as? URL)?.absoluteString ?? value as? String)
+    }
+
     /// Links the selection, or inserts the address if nothing is selected. An empty address removes the link.
     /// Returns false if it isn't a web or mail address.
     @discardableResult
     public static func setLink(_ v: NSTextView, _ typed: String) -> Bool {
         guard let storage = v.textStorage else { return false }
-        var s = typed.trimmingCharacters(in: .whitespacesAndNewlines), r = v.selectedRange()
-        // With only the insertion point in a link, the whole link is meant.
-        if r.length == 0, r.location < storage.length, storage.attribute(.link, at: r.location, effectiveRange: nil) != nil {
-            _ = storage.attribute(.link, at: r.location, longestEffectiveRange: &r, in: NSRange(location: 0, length: storage.length))
-        }
+        var s = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        let r = linkTarget(v).range
         guard !s.isEmpty else {
             guard r.length > 0 else { return true }
             let new = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: r))

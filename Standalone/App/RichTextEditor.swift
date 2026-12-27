@@ -15,6 +15,29 @@ final class EditorController {
         refresh()
     }
 
+    @ObservationIgnored private var linkPopover: NSPopover?
+
+    /// Asks where a link should lead, in a popover that points at the text it is for.
+    func editLink() {
+        if let p = linkPopover, p.isShown { return p.close() }
+        guard let view, let window = view.window else { return }
+        let (range, link) = RichTextEditing.linkTarget(view)
+        view.scrollRangeToVisible(range)
+        // The first line of the selection, or the insertion point.
+        let onScreen = view.firstRect(forCharacterRange: range, actualRange: nil)
+        var rect = view.convert(window.convertFromScreen(onScreen), from: nil)
+        rect.size.width = max(rect.width, 1)
+        rect.size.height = max(rect.height, 1)
+        let p = NSPopover()
+        p.behavior = .transient
+        let host = NSHostingController(rootView: LinkEditor(controller: self, link: link ?? "", hasLink: link != nil) { [weak p] in p?.close() })
+        host.sizingOptions = .preferredContentSize
+        p.contentViewController = host
+        linkPopover = p
+        p.show(relativeTo: rect, of: view, preferredEdge: .maxY)   // below: the text view counts downwards
+        host.view.window?.makeKey()
+    }
+
     func focus() { if let view { view.window?.makeFirstResponder(view) } }
 
     fileprivate func refresh() {
@@ -161,7 +184,6 @@ struct RichTextEditor: NSViewRepresentable {
 /// The formatting buttons: in a message's toolbar, and above the text in Settings.
 struct FormatButtons: View {
     let controller: EditorController
-    @State private var editsLink = false
 
     var body: some View {
         let s = controller.state
@@ -174,10 +196,9 @@ struct FormatButtons: View {
             button("Bulleted List", "list.bullet", s.bullets) { RichTextEditing.toggleList($0, numbered: false) }
             button("Numbered List", "list.number", s.numbers) { RichTextEditing.toggleList($0, numbered: true) }
             VLine()
-            Button { editsLink.toggle() } label: { Label("Link", systemImage: "link") }
+            Button { controller.editLink() } label: { Label("Link", systemImage: "link") }
                 .keyboardShortcut("k").help("Add or change a link").accessibilityLabel("Link")
                 .background(s.link == nil ? .clear : Style.on, in: .rect(cornerRadius: Style.radius))
-                .popover(isPresented: $editsLink, arrowEdge: .bottom) { LinkEditor(controller: controller, link: s.link ?? "", hasLink: s.link != nil) }
             button("Remove Formatting", "eraser", false) { RichTextEditing.clear($0) }
         }
         .buttonStyle(FlatButtonStyle())
@@ -197,10 +218,10 @@ struct FormatButtons: View {
 
 /// Where a link leads. Return sets it, Escape closes it.
 private struct LinkEditor: View {
-    @Environment(\.dismiss) private var dismiss
     let controller: EditorController
     @State var link: String
     let hasLink: Bool
+    let close: () -> Void
     @State private var isBad = false
     @FocusState private var isFocused: Bool
 
@@ -216,12 +237,13 @@ private struct LinkEditor: View {
         }
         .padding(12)
         .onAppear { isFocused = true }
+        .onExitCommand(perform: close)
         .onChange(of: link) { isBad = false }
     }
 
     private func set(_ address: String) {
         var isSet = false
         controller.perform { isSet = RichTextEditing.setLink($0, address) }
-        if isSet { dismiss() } else { isBad = true; isFocused = true }
+        if isSet { close() } else { isBad = true; isFocused = true }
     }
 }

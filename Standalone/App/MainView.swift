@@ -28,11 +28,11 @@ struct MainView: View {
                 ConversationListView().frame(width: list).background(Style.content)
                     .modifier(ToolbarFade(height: top, color: Style.content))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
-                ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
+                ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest).ignoresSafeArea(edges: .top)
                 DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
                     .modifier(ToolbarFade(height: top, color: Style.content))
             }
-            .background { ToolbarBlur(height: top + ToolbarFade.overlap, line: sidebarWidth) }
+            .background { ToolbarBlur(height: top, lines: [sidebarWidth, sidebarWidth + 1 + list]) }
         }
         .navigationTitle(model.placeTitle)
         .toolbar(id: "mail") { MailToolbar() }

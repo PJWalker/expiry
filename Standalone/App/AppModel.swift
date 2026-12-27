@@ -33,6 +33,7 @@ final class AppModel {
 
     let store: MailStore
     let isDemo: Bool
+    let avatars: Avatars
     private let engine: ExpiryEngine
     private let assessor = OnDeviceAssessor()
     @ObservationIgnored private var services: [String: SyncService] = [:]
@@ -97,7 +98,8 @@ final class AppModel {
         }
         store.loggingEnabled = UserDefaults.standard.object(forKey: "logDecisions") as? Bool ?? true
         engine = ExpiryEngine(store: store, assessor: assessor)
-        if isDemo { DemoData.fill(store) }
+        avatars = Avatars(directory: dir, isDemo: isDemo)
+        if isDemo { DemoData.fill(store); avatars.fillDemo() }
         reload()
         if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
     }
@@ -108,6 +110,7 @@ final class AppModel {
         store.onChange { [weak self] in Task { @MainActor in self?.scheduleReload() } }
         showBadge()   // macOS clears the one set in init when launching finishes
         guard !isDemo, expiryLoop == nil else { return }
+        Task { await avatars.loadContacts() }
         for a in accounts { startSync(a) }
         expiryLoop = Task { [weak self] in
             while !Task.isCancelled {
@@ -330,6 +333,8 @@ final class AppModel {
     func conversations(in ids: Set<String>) -> [Conversation] {
         groups.flatMap { g in ids.contains(g.id) ? g.conversations : g.conversations.filter { ids.contains($0.id) } }
     }
+    /// The other side of a conversation: who wrote to the user, or whom the user wrote to.
+    func correspondent(_ c: Conversation) -> Address { c.correspondent(own: ownAddresses, in: place?.view ?? .inbox) }
     var ownAddresses: Set<String> { Set(accounts.map { $0.address.email.lowercased() }) }
 
     func labels(of accountID: String) -> [String] {

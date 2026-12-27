@@ -41,6 +41,7 @@ struct MainView: View {
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear {
             model.undoManager = undoManager
+            model.openWindow = openWindow
             if model.accounts.isEmpty { showsAddAccount = true }
         }
         .onChange(of: undoManager) { model.undoManager = undoManager }
@@ -82,7 +83,7 @@ struct SidebarView: View {
 
     private var groups: [Group] {
         func places(_ account: String?, _ views: [MailView]) -> [AppModel.Place] { views.map { .init(accountID: account, view: $0) } }
-        return [Group(id: "favorites", title: "Favorites", places: places(nil, [.inbox, .flagged, .due, .drafts, .sent])),
+        return [Group(id: "favorites", title: "Favorites", places: places(nil, [.inbox, .flagged, .due, .snoozed, .drafts, .sent])),
                 Group(id: "expiry", title: "Expiry", places: places(nil, [.expiring, .expired]))]
             + model.accounts.map { a in
                 Group(id: a.id, title: a.label, places: places(a.id, [.inbox, .drafts, .sent, .all, .junk, .trash] + model.labels(of: a.id).map(MailView.label)))
@@ -254,7 +255,7 @@ struct ConversationListView: View {
                 }
                 if isOpen { ForEach(g.conversations) { row($0, indent: hasHeading ? 12 : 0) } }
             }
-            if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .expiring {
+            if model.place != nil, !model.accounts.isEmpty, model.place?.view != .due, model.place?.view != .snoozed, model.place?.view != .expiring {
                 Group {
                     if !model.search.isEmpty, model.serverSearch != model.search.trimmingCharacters(in: .whitespaces) {
                         Button("Search on Server") { Task { await model.searchServer() } }
@@ -332,6 +333,7 @@ struct ConversationListView: View {
         case .expiring: "Nothing is due to expire"
         case .expired: "Nothing has expired"
         case .due: "No due dates"
+        case .snoozed: "Nothing is snoozed"
         case .inbox: "Inbox is empty"
         default: "No messages"
         }
@@ -413,7 +415,7 @@ struct ConversationRow: View {
                     if c.isFlagged {
                         Image(systemName: "flag.fill").foregroundStyle(isStrong ? .white : .orange).accessibilityLabel("Flagged")
                     }
-                    Text(Dates.list(c.latest.received)).monospacedDigit().fixedSize()
+                    Text(Dates.list(c.arrived)).monospacedDigit().fixedSize()
                 }
                 HStack(spacing: 4) {
                     ForEach(c.userLabels.prefix(2), id: \.self) { l in
@@ -434,7 +436,9 @@ struct ConversationRow: View {
 
     // Quiet by design: the list should look like any other inbox.
     @ViewBuilder private var expiryHint: some View {
-        if let due = conversation.due {
+        if let until = conversation.snoozedUntil {
+            hint(Dates.day(until), "clock").help("Snoozed until \(Dates.full(until))")
+        } else if let due = conversation.due {
             hint(Dates.day(due), "calendar").help("Due \(Dates.day(due))")
         } else if let at = conversation.expiresAt {
             hint(Dates.remaining(until: at), "hourglass").help("Expires \(Dates.full(at))")
@@ -494,6 +498,7 @@ struct ConversationMenu: View {
         Divider()
         Menu("Expiry") { ExpiryMenu(conversations: cs) }
         Menu("Due Date") { DueMenu(conversations: cs) }
+        if cs.contains(where: { $0.messages.contains(where: \.isInInbox) }) { Menu("Snooze") { SnoozeMenu(conversations: cs) } }
         LabelMenus(conversations: cs)
         Divider()
         if cs.contains(where: { $0.messages.contains(where: \.isInInbox) }) {
@@ -549,6 +554,29 @@ struct DueMenu: View {
     }
 }
 
+struct SnoozeMenu: View {
+    @Environment(AppModel.self) private var model
+    let conversations: [Conversation]
+
+    var body: some View {
+        ForEach(SnoozeTime.choices()) { t in
+            Button("\(t.title), \(t.label)") { model.snooze(conversations, until: t.date) }
+        }
+        Button("Other…") { model.datePrompt = DatePrompt(kind: .snooze, conversations: conversations) }
+        if conversations.contains(where: { $0.snoozedUntil != nil }) {
+            Divider()
+            Button("Return to Inbox Now") { model.snooze(conversations, until: nil) }
+        }
+    }
+}
+
+private extension SnoozeTime {
+    var label: String {
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return Calendar.current.isDateInToday(date) || Calendar.current.isDateInTomorrow(date) ? time : "\(Dates.day(date)) \(time)"
+    }
+}
+
 /// "Label" and "Move to", for one account at a time.
 struct LabelMenus: View {
     @Environment(AppModel.self) private var model
@@ -595,22 +623,45 @@ struct DatePromptView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(prompt.kind == .due ? "Due Date" : "Expire After").font(.headline)
-            DatePicker("", selection: $date, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date)
+            Text(title).font(.headline)
+            DatePicker("", selection: $date, in: (prompt.kind == .snooze ? .now : Calendar.current.startOfDay(for: .now))...,
+                       displayedComponents: prompt.kind == .snooze ? [.date, .hourAndMinute] : .date)
                 .datePickerStyle(.graphical).labelsHidden()
-            Text(prompt.kind == .due ? "Messages with a due date never expire." : "Archived at the end of the day after this date.")
-                .font(.caption).foregroundStyle(.secondary)
+            Text(note).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Set") {
-                    if prompt.kind == .due { model.setDue(prompt.conversations, date) }
-                    else { model.setExpiry(prompt.conversations, .dated, until: date) }
+                    switch prompt.kind {
+                    case .due: model.setDue(prompt.conversations, date)
+                    case .expiry: model.setExpiry(prompt.conversations, .dated, until: date)
+                    case .snooze: model.snooze(prompt.conversations, until: date)
+                    }
                     dismiss()
                 }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .fixedSize()
+        .onAppear {
+            // Midnight is no time to be reminded of anything.
+            if prompt.kind == .snooze { date = Calendar.current.date(bySettingHour: SnoozeTime.morning, minute: 0, second: 0, of: date) ?? date }
+        }
+    }
+
+    private var title: String {
+        switch prompt.kind {
+        case .due: "Due Date"
+        case .expiry: "Expire After"
+        case .snooze: "Snooze Until"
+        }
+    }
+
+    private var note: String {
+        switch prompt.kind {
+        case .due: "Messages with a due date never expire."
+        case .expiry: "Archived at the end of the day after this date."
+        case .snooze: "Hidden from the Inbox until then."
+        }
     }
 }

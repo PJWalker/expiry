@@ -1,7 +1,6 @@
 import AppKit
 import MailCore
 import SwiftUI
-import UserNotifications
 
 /// A message being written, in its own window.
 struct ComposeDraft: Identifiable {
@@ -16,9 +15,9 @@ struct ComposeDraft: Identifiable {
     var needsSaving = false      // an earlier attempt to save it failed
 }
 
-/// A date the user is choosing, for a due date or an expiry.
+/// A date the user is choosing, for a due date, an expiry or snoozing.
 struct DatePrompt: Identifiable {
-    enum Kind { case due, expiry }
+    enum Kind { case due, expiry, snooze }
     let id = UUID()
     var kind: Kind
     var conversations: [Conversation]
@@ -40,7 +39,14 @@ final class AppModel {
     @ObservationIgnored private var expiryLoop: Task<Void, Never>?
     @ObservationIgnored private var syncSoon: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var reloadPending = false
+    @ObservationIgnored private var wakeAt: Date?
+    @ObservationIgnored private var wakeTask: Task<Void, Never>?
+    @ObservationIgnored let notifier: Notifier
     @ObservationIgnored weak var undoManager: UndoManager?
+    /// Set by the main window. It keeps working after that window is closed.
+    @ObservationIgnored var openWindow: OpenWindowAction? { didSet { if openWindow != nil { onWindow.forEach { $0() }; onWindow = [] } } }
+    /// What to do once there is a window, when a notification launched the app.
+    @ObservationIgnored private var onWindow: [() -> Void] = []
 
     // Shown by the views
     private(set) var accounts: [Account] = []
@@ -97,6 +103,7 @@ final class AppModel {
         }
         store.loggingEnabled = UserDefaults.standard.object(forKey: "logDecisions") as? Bool ?? true
         engine = ExpiryEngine(store: store, assessor: assessor)
+        notifier = Notifier(store: store)
         if isDemo { DemoData.fill(store) }
         reload()
         if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
@@ -111,11 +118,12 @@ final class AppModel {
         for a in accounts { startSync(a) }
         expiryLoop = Task { [weak self] in
             while !Task.isCancelled {
+                self?.wakeSnoozed()   // the timer misses changes to the Mac's clock
                 await self?.runExpiry()
                 try? await Task.sleep(for: .seconds(300))
             }
         }
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+        await notifier.requestPermission()
     }
 
     private func startSync(_ a: Account) {
@@ -158,7 +166,7 @@ final class AppModel {
         do {
             let new = try await service.sync(full: full)
             problems[id] = nil
-            if !new.isEmpty { notify(new); await runExpiry() }
+            if !new.isEmpty { notifier.received(new); await runExpiry() }
         } catch is CancellationError {
         } catch {
             problems[id] = error.localizedDescription
@@ -200,24 +208,34 @@ final class AppModel {
             problems["expiry"] = await engine.run()
         } while expiryAgain
         isAssessing = false
+        notifier.check(waits: false)
         pushChanges()
+    }
+
+    /// Shows snoozed mail again when its time has come.
+    private func wakeSnoozed() {
+        wakeAt = nil
+        let back = store.wakeSnoozed()
+        if !isDemo { back.prefix(4).forEach(notifier.returned) }
+        reload()   // sets the timer for the next one
+        if !back.isEmpty { pushChanges() }
+    }
+
+    private func setWakeTimer(_ next: Date?) {
+        guard next != wakeAt else { return }
+        wakeAt = next
+        wakeTask?.cancel()
+        wakeTask = next.map { date in
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow) + 0.5))
+                if !Task.isCancelled { self?.wakeSnoozed() }
+            }
+        }
     }
 
     func assessExisting(days: Int?) async {
         engine.assessExisting(since: days.map { Date().addingTimeInterval(-Double($0) * 86_400) })
         await runExpiry()
-    }
-
-    private func notify(_ new: [MessageRecord]) {
-        for m in new.prefix(4) {
-            let c = UNMutableNotificationContent()
-            c.title = m.from.display
-            c.subtitle = m.subject
-            c.body = String(m.snippet.prefix(120))
-            c.sound = .default
-            c.threadIdentifier = m.threadKey
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: m.id, content: c, trigger: nil))
-        }
     }
 
     // MARK: List
@@ -260,9 +278,10 @@ final class AppModel {
         var counts: [Place: Int] = [:]
         for m in all where !m.isHidden {
             var places: [MailView] = []
-            if m.isInInbox, !m.seen { places.append(.inbox) }
+            if MailView.inbox.contains(m), !m.seen { places.append(.inbox) }
             if m.labels.contains(Label.drafts) { places.append(.drafts) }
             if m.due != nil { places.append(.due) }
+            if MailView.snoozed.contains(m) { places.append(.snoozed) }
             if m.expiresAt != nil { places.append(.expiring) }
             if !m.seen { places += m.userLabels.map(MailView.label) }
             for v in places {
@@ -272,6 +291,8 @@ final class AppModel {
         }
         self.counts = counts
         showBadge()
+        setWakeTimer(all.compactMap(\.snoozedUntil).min())
+        notifier.check()
         revision += 1
     }
 
@@ -504,12 +525,89 @@ final class AppModel {
         change(date == nil ? "Remove Due Date" : "Set Due Date", date == nil ? cs.flatMap(\.messages).map(\.id) : inboxIDs(cs)) { store.setDue($0, date) }
     }
 
+    func snooze(_ cs: [Conversation], until date: Date?) {
+        let ids = cs.flatMap(\.messages).filter(\.isInInbox).map(\.id)
+        leaving(cs) { change(date == nil ? "Return to Inbox" : "Snooze", ids) { store.setSnooze($0, date) } }
+    }
+
     /// Applies to this sender's mail from now on, and to what's in the Inbox.
     func setSender(_ address: String, _ outcome: Rule.Outcome) {
         store.setSenderRule(address, outcome: outcome)
         let ids = store.messages { $0.isInInbox && $0.from.email.lowercased() == address.lowercased() && $0.expiry?.source != .user && $0.expiry != nil }.map(\.id)
         store.update(where: { ids.contains($0.id) }) { $0.expiry = Expiry() }
         Task { await runExpiry() }
+    }
+
+    // MARK: Unsubscribing
+
+    /// Senders being unsubscribed from right now, by address.
+    private(set) var unsubscribing: Set<String> = []
+
+    /// The ways a message offers to unsubscribe, best first.
+    func waysToUnsubscribe(from m: MessageRecord) async -> [Unsubscribe] {
+        // Answering junk only confirms that someone reads it.
+        guard !m.isHidden, !ownAddresses.contains(m.from.email.lowercased()) else { return [] }
+        let store = store
+        return await Task.detached { store.part(of: m).map(Unsubscribe.ways) ?? [] }.value
+    }
+
+    func unsubscribe(from m: MessageRecord, _ ways: [Unsubscribe]) async {
+        let sender = m.from.email.lowercased()
+        guard !isDemo else { alert = "Unsubscribing isn't possible in the demo."; return }
+        guard unsubscribing.insert(sender).inserted else { return }
+        defer { unsubscribing.remove(sender) }
+        do {
+            for way in ways {
+                switch way {
+                case .request(let url):
+                    // If the sender doesn't confirm it, the next way may still work.
+                    if try await Unsubscribe.send(to: url) { return store.setUnsubscribed(sender) }
+                case .mail(let to, let subject, let body):
+                    guard let a = accounts.first(where: { $0.id == m.accountID }), let service = services[a.id] else { continue }
+                    var message = OutgoingMessage(from: a.address)
+                    message.to = [Address(email: to)]
+                    message.subject = subject
+                    message.body = body
+                    try await service.send(message)
+                    return store.setUnsubscribed(sender)
+                case .page(let url):
+                    // Finished in the browser, so there's no telling whether it was.
+                    NSWorkspace.shared.open(url)
+                    return
+                }
+            }
+            alert = "\(m.from.display) didn't confirm that you're unsubscribed."
+        } catch { alert = "You couldn't be unsubscribed from \(m.from.display): \(error.localizedDescription)" }
+    }
+
+    // MARK: Notifications
+
+    private func withWindow(_ action: @escaping () -> Void) {
+        if openWindow == nil { onWindow.append(action) } else { action() }
+    }
+
+    func respond(to id: String, _ response: Notifier.Response) {
+        guard let m = store.message(id) else { return }
+        switch response {
+        case .archive:
+            // Not what has arrived in the conversation since: nobody has seen that.
+            let ids = store.messages { $0.accountID == m.accountID && $0.threadKey == m.threadKey && $0.isInInbox && $0.received <= m.received }.map(\.id)
+            change("Archive", ids) { store.archive($0) }
+        case .reply:
+            withWindow { [self] in
+                guard let d = reply(to: m, all: false) else { return }
+                NSApp.activate()
+                openWindow?(id: "compose", value: open(d))
+            }
+        case .open:
+            withWindow { [self] in
+                NSApp.activate()
+                openWindow?(id: "main")
+                select(Place(accountID: nil, view: [MailView.inbox, .all, .junk, .trash].first { $0.contains(m) } ?? .all))
+                reload()
+                if let c = conversations.first(where: { $0.matching.contains { $0.id == id } }) { selection = [c.id] }
+            }
+        }
     }
 
     // MARK: Reading

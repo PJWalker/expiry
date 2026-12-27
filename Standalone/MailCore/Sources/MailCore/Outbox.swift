@@ -8,6 +8,8 @@ public struct QueuedMessage: Codable, Hashable, Identifiable, Sendable {
         case sending
         /// It won't be tried again until the user says so.
         case failed(String)
+        /// Still being written when the app quit. It's opened again at the next start, never sent.
+        case editing
     }
     public var id = UUID()
     public var accountID: String
@@ -53,8 +55,9 @@ public final class Outbox {
         for m in items where m.state == .sending { set(m.id) { $0.state = .failed(MailError.unconfirmed.localizedDescription) } }
     }
 
-    public var pending: [QueuedMessage] { items.filter { !$0.isScheduled && $0.problem == nil } }
-    public var scheduled: [QueuedMessage] { items.filter { $0.isScheduled && $0.problem == nil } }
+    public var pending: [QueuedMessage] { items.filter { !$0.isScheduled && $0.problem == nil && $0.state != .editing } }
+    public var scheduled: [QueuedMessage] { items.filter { $0.isScheduled && $0.problem == nil && $0.state != .editing } }
+    public var unfinished: [QueuedMessage] { items.filter { $0.state == .editing } }
     public var failed: [QueuedMessage] { items.filter { $0.problem != nil } }
 
     /// Sends what's due from now on.

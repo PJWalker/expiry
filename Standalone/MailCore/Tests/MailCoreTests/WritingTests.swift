@@ -218,6 +218,20 @@ final class RichTextTests: XCTestCase {
         XCTAssertEqual(box.failed.count, 1)
     }
 
+    func testUnfinishedMessagesAreKeptButNeverSent() async throws {
+        var m = message("a", in: 0)
+        m.state = .editing
+        try Outbox(store: store) { _ in }.add(m)
+        var sent = 0
+        let box = Outbox(store: store, now: { [clock] in clock.now }) { _ in sent += 1 }
+        clock.now += 100
+        await box.run()
+        await box.flush()
+        XCTAssertEqual(sent, 0)
+        XCTAssertEqual(box.unfinished.map(\.id), [m.id])
+        XCTAssertTrue(box.pending.isEmpty && box.scheduled.isEmpty && box.failed.isEmpty)
+    }
+
     func testQuittingSendsWhatWasHeldBack() async throws {
         var sent: [String] = []
         let box = Outbox(store: store, now: { [clock] in clock.now }) { sent.append($0.message.subject) }

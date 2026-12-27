@@ -4,7 +4,7 @@ import SwiftUI
 import UserNotifications
 
 /// A message being written, in its own window.
-struct ComposeDraft: Identifiable {
+struct ComposeDraft: Identifiable, Equatable {
     let id = UUID()
     /// Its body is empty until it is sent or saved: `text` holds what is written.
     var message: OutgoingMessage
@@ -94,8 +94,8 @@ final class AppModel {
     @ObservationIgnored private(set) var unsent: Set<UUID> = []
     /// Finished messages: held back for Undo Send, scheduled, or waiting for the network.
     @ObservationIgnored private(set) var outbox: Outbox!
-    /// A message to open in its own window. The main window does so.
-    var composeRequest: UUID?
+    /// Messages to open in their own windows. The main window does so.
+    var composeRequests: [UUID] = []
     /// UndoManager doesn't keep its targets alive.
     @ObservationIgnored private var undoTargets: [UUID: NSObject] = [:]
     /// Signatures and templates.
@@ -144,11 +144,14 @@ final class AppModel {
         showBadge()   // macOS clears the one set in init when launching finishes
         if isDemo {
             outbox.start()
-            if CommandLine.arguments.contains("--compose"), let d = reply(to: conversations.first?.latest, all: true) { composeRequest = open(d) }
+            if CommandLine.arguments.contains("--compose"), let d = reply(to: conversations.first?.latest, all: true) { composeRequests.append(open(d)) }
         }
         guard !isDemo, expiryLoop == nil else { return }
         Task { await avatars.loadContacts() }
         for a in accounts { startSync(a) }
+        composeRequests += outbox.unfinished.compactMap { takeBack($0.id) }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.reminder])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.reminder])
         outbox.start()   // needs the accounts' connections
         expiryLoop = Task { [weak self] in
             while !Task.isCancelled {
@@ -729,7 +732,7 @@ final class AppModel {
         // Already on its way out: taking it back is what's meant, or it would go twice.
         if let q = outbox.items.first(where: { $0.savedDraft == m.id }) {
             if let taken = outbox.take(q.id) { return draft(from: taken) }
-            alert = "This message is being sent."
+            NSSound.beep()   // it's being sent, as the sidebar shows
             return nil
         }
         guard let a = accounts.first(where: { $0.id == m.accountID }) else { return nil }
@@ -783,7 +786,7 @@ final class AppModel {
         let target = NSObject()
         undoTargets[q.id] = target
         undoManager?.registerUndo(withTarget: target) { [weak self] _ in
-            MainActor.assumeIsolated { self?.composeRequest = self?.takeBack(q.id) }
+            MainActor.assumeIsolated { if let self, let d = takeBack(q.id) { composeRequests.append(d) } }
         }
         undoManager?.setActionName("Send")
     }
@@ -818,15 +821,48 @@ final class AppModel {
 
     private func sendingFailed(_ q: QueuedMessage) {
         forgetUndo(q.id)
-        let text = "“\(q.title)” wasn't sent. \(q.problem ?? "")"
-        alert = text
-        // The main window, which shows the alert, may be closed.
-        guard !isDemo, !NSApp.isActive else { return }
+        // The sidebar shows it, with a button to open the message.
+        guard !isDemo else { return }
+        if NSApp.isActive {
+            if !NSApp.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) { openWindow?(id: "main") }
+            return
+        }
+        tell("Message Not Sent", "“\(q.title)” wasn't sent. \(q.problem ?? "")", id: q.id.uuidString)
+    }
+
+    private static let reminder = "outbox-reminder"
+
+    private func tell(_ title: String, _ text: String, id: String, at date: Date? = nil, then: (@Sendable () -> Void)? = nil) {
         let c = UNMutableNotificationContent()
-        c.title = "Message Not Sent"
+        c.title = title
         c.body = text
         c.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: q.id.uuidString, content: c, trigger: nil))
+        let trigger = date.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0.timeIntervalSinceNow), repeats: false) }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger)) { _ in then?() }
+    }
+
+    /// The newest text of a message being written, for when the app quits.
+    func remember(_ d: ComposeDraft) { if drafts[d.id] != nil { drafts[d.id] = d } }
+
+    /// The app is quitting. Unfinished messages open again at the next start, without asking anything now.
+    func prepareToQuit() {
+        for d in unsent.compactMap({ drafts[$0] }) {
+            guard let m = try? finished(d) else { continue }
+            var q = QueuedMessage(accountID: d.accountID, message: m, replyingTo: d.replyingTo, savedDraft: d.savedDraft, sendAt: .now, isScheduled: false)
+            q.state = .editing
+            try? outbox.add(q)
+        }
+        guard !isDemo else { return }
+        // Messages only go out while the app is open, so say so when it matters: now, or when the next one is due.
+        let left = outbox.pending.count
+        guard left > 0 || !outbox.scheduled.isEmpty else { return }
+        let isStored = DispatchSemaphore(value: 0)
+        if left > 0 {
+            tell("Message Not Sent Yet", "The mail server couldn't be reached. Open Expiry to try again.", id: Self.reminder) { isStored.signal() }
+        } else if let next = outbox.scheduled.first {
+            tell("Scheduled Message Is Due", "Open Expiry to send “\(next.title)”.", id: Self.reminder, at: next.sendAt) { isStored.signal() }
+        }
+        _ = isStored.wait(timeout: .now() + 1)
     }
 
     /// Brings the address suggestions up to date. Asks for access to Contacts the first time.

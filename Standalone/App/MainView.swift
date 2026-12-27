@@ -47,10 +47,11 @@ struct MainView: View {
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .focusedSceneValue(\.isMailWindow, true)
         .onOpenURL(perform: compose)
-        .onChange(of: model.composeRequest) {
-            guard let id = model.composeRequest else { return }
-            model.composeRequest = nil
-            openWindow(id: "compose", value: id)
+        .onChange(of: model.composeRequests, initial: true) {
+            let ids = model.composeRequests
+            guard !ids.isEmpty else { return }
+            model.composeRequests = []
+            ids.forEach { openWindow(id: "compose", value: $0) }
         }
         .sheet(isPresented: $showsAddAccount) { AddAccountView() }
         .sheet(item: $model.datePrompt) { DatePromptView(prompt: $0) }

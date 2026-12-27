@@ -46,7 +46,6 @@ struct ExpiryApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard mayLoseUnsent(), mayLeaveScheduled() else { return .terminateCancel }
         guard !model.outbox.pending.isEmpty else { return .terminateNow }
         // Held back for Undo Send. As far as the user knows, these have been sent.
         let failed = model.outbox.failed.count
@@ -56,40 +55,13 @@ struct ExpiryApp: App {
                 try? await Task.sleep(for: .milliseconds(200))
             }
             sending.cancel()
-            let isSent = model.outbox.failed.count == failed
-            sender.reply(toApplicationShouldTerminate: isSent && mayLeavePending())
+            // A message the server refused needs the user, so the app stays open and shows it.
+            sender.reply(toApplicationShouldTerminate: model.outbox.failed.count == failed)
         }
         return .terminateLater
     }
 
-    private func mayLeavePending() -> Bool {
-        let n = model.outbox.pending.count
-        guard n > 0 else { return true }
-        return ask(n == 1 ? "A message hasn't been sent yet." : "\(n) messages haven't been sent yet.",
-                   "The mail server can't be reached or hasn't answered. Expiry tries again when you next open it.", "Quit")
-    }
-
-    private func mayLeaveScheduled() -> Bool {
-        guard let next = model.outbox.scheduled.first else { return true }
-        let n = model.outbox.scheduled.count
-        return ask(n == 1 ? "A message is scheduled for \(Dates.full(next.sendAt))." : "\(n) messages are scheduled, the first for \(Dates.full(next.sendAt)).",
-                   "Expiry can only send while it's open. If you quit, anything overdue goes out when you next open it.", "Quit")
-    }
-
-    private func mayLoseUnsent() -> Bool {
-        let n = model.unsent.count
-        return n == 0 || ask(n == 1 ? "You have an unsent message." : "You have \(n) unsent messages.",
-                             "Close its window first to keep it in Drafts. If you quit now, it will be lost.", "Quit Anyway")
-    }
-
-    private func ask(_ title: String, _ text: String, _ quit: String) -> Bool {
-        let a = NSAlert()
-        a.messageText = title
-        a.informativeText = text
-        a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: quit)
-        return a.runModal() != .alertFirstButtonReturn
-    }
+    func applicationWillTerminate(_ notification: Notification) { model.prepareToQuit() }
 }
 
 extension FocusedValues {

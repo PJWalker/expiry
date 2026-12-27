@@ -34,6 +34,7 @@ struct ComposeView: View {
         }
         .task { await model.loadAddressBook() }
         .onChange(of: hasChanges) { if let draft, !isSent { model.setUnsent(draft.id, hasChanges) } }
+        .onChange(of: draft) { if let draft, !isSent { model.remember(draft) } }
         .onDisappear {
             guard !isSent, let draft, hasChanges else { return }
             Task { await model.keep(draft) }
@@ -67,6 +68,7 @@ struct ComposeView: View {
                 }
             }
             .padding(.horizontal, 14)
+            if let problem { problemRow(problem) }
             // The insertion point goes above the signature and the quoted text, as in Mail.
             RichTextEditor(text: d.text, controller: editor, startsFocused: !d.wrappedValue.to.isEmpty, attach: attach)
             if !d.wrappedValue.message.attachments.isEmpty {
@@ -97,18 +99,11 @@ struct ComposeView: View {
             if case .success(let urls) = result { attach(urls) }
         }
         .dropDestination(for: URL.self) { urls, _ in attach(urls.filter(\.isFileURL)); return true }
-        .sheet(isPresented: $picksTime, onDismiss: {
-            // Only now: the window can't close while the sheet is still closing.
-            if let time = pickedTime { pickedTime = nil; send(at: time) }
-        }) { SendTimeView { pickedTime = $0 } }
-        .alert("Save as Template", isPresented: $namesTemplate) {
-            TextField("Name", text: $templateName)
-            Button("Save", action: saveTemplate).disabled(templateName.isEmpty)
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Saves the subject and text, without the signature and the quoted message.") }
-        .alert("The message wasn't sent", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(problem ?? "") }
+        .onChange(of: picksTime) {
+            // Only now: the window can't close while something in front of it is still closing.
+            if !picksTime, let time = pickedTime { pickedTime = nil; send(at: time) }
+        }
+        .onChange(of: problem) { if let problem { AccessibilityNotification.Announcement(problem).post() } }
     }
 
     private func tools(_ d: ComposeDraft) -> some View {
@@ -119,6 +114,7 @@ struct ComposeView: View {
                 if !model.writing.templates.isEmpty { Divider() }
                 Button("Save as Template…") { templateName = d.message.subject; namesTemplate = true }
             }
+            .popover(isPresented: $namesTemplate, arrowEdge: .bottom) { templateNamer }
             Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc").accessibilityLabel("Show or hide Bcc")
             Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
                 .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files").accessibilityLabel("Attach files")
@@ -126,13 +122,40 @@ struct ComposeView: View {
                 ForEach(SendTime.suggestions(), id: \.title) { t in Button("\(t.title), \(Dates.full(t.date))") { send(at: t.date) } }
                 Divider()
                 Button("Other…") { picksTime = true }
-            }.disabled(!isAddressed)
+            }
+            .disabled(!isAddressed)
+            .popover(isPresented: $picksTime, arrowEdge: .bottom) { SendTimeView(date: $pickedTime, isOpen: $picksTime) }
             Button { send() } label: { Label("Send", systemImage: "paperplane") }
                 .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send").accessibilityLabel("Send")
                 .disabled(!isAddressed)
         }
         .buttonStyle(FlatButtonStyle())
         .accessibilityElement(children: .contain)
+    }
+
+    /// What went wrong, above the text it concerns.
+    private func problemRow(_ text: String) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(.red)
+                Text(text).textSelection(.enabled)
+                Spacer(minLength: 0)
+                Button { problem = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss")
+            }
+            .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 6)
+            HLine()
+        }
+    }
+
+    private var templateNamer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name", text: $templateName).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(saveTemplate)
+                Button("Save", action: saveTemplate).disabled(templateName.isEmpty)
+            }
+            Text("Saves the subject and text, without the signature and the quoted message.").font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .padding(12)
     }
 
     @ViewBuilder private func line(_ title: String, @ViewBuilder _ field: () -> some View) -> some View {
@@ -198,7 +221,8 @@ struct ComposeView: View {
     }
 
     private func saveTemplate() {
-        guard let d = draft else { return }
+        guard let d = draft, !templateName.isEmpty else { return }
+        namesTemplate = false
         model.writing.templates.append(.init(name: templateName, subject: d.message.subject, html: RichText.html(RichText.written(d.text))))
     }
 
@@ -217,6 +241,7 @@ struct ComposeView: View {
 
     private func send(at date: Date? = nil) {
         guard let draft, !isSent else { return }   // never twice
+        problem = nil
         let all = [draft.to, draft.cc, draft.bcc].flatMap(Address.parseList)
         guard !all.isEmpty else { problem = "Add at least one recipient."; return }
         if let bad = all.first(where: { !$0.isValid }) { problem = "“\(bad.email)” isn't a valid address."; return }
@@ -228,25 +253,23 @@ struct ComposeView: View {
     }
 }
 
-/// Any other time to send at.
+/// Any other time to send at. In a popover at the clock.
 private struct SendTimeView: View {
-    @Environment(\.dismiss) private var dismiss
-    let send: (Date) -> Void
-    @State private var date = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
+    @Binding var date: Date?
+    @Binding var isOpen: Bool
+    @State private var choice = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? .now
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Send Later").font(.headline)
-            DatePicker("", selection: $date, in: Date.now..., displayedComponents: .date).datePickerStyle(.graphical).labelsHidden()
-            DatePicker("Time", selection: $date, displayedComponents: .hourAndMinute)
-            Text("Sent while Expiry is open, or else when you next open it.").font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            DatePicker("Day", selection: $choice, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date).datePickerStyle(.graphical).labelsHidden()
             HStack {
+                DatePicker("Time", selection: $choice, displayedComponents: .hourAndMinute)
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Schedule") { send(date); dismiss() }.keyboardShortcut(.defaultAction).disabled(date < .now)
+                Button("Schedule") { date = choice; isOpen = false }.keyboardShortcut(.defaultAction).disabled(choice < .now)
             }
+            Text("Sent while Expiry is open.").font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .padding(20)
+        .padding(14)
         .fixedSize()
     }
 }

@@ -89,7 +89,8 @@ Remote images are blocked until you ask for them, and scripts in messages never 
 
 ## Writing
 - **Undo send**: a message is held back for 10 seconds. Choose Undo at the bottom of the sidebar, press ⌘Z in the main window, or use the Message menu. Settings > Writing changes the time or turns it off.
-- **Send later**: the clock in the message's toolbar. Scheduled messages are listed under Scheduled in the sidebar, where you can edit them or send them at once. They go out only while the app is open; overdue ones go when you next open it.
+- **Send later**: the clock in the message's toolbar. Scheduled messages are listed under Scheduled in the sidebar, where you can edit them or send them at once. They go out only while the app is open; overdue ones go when you next open it, and a notification reminds you.
+- **Quitting** never asks: a message you're still writing opens again at the next start.
 - Without a connection, a message waits and is tried again. If the connection breaks at the very moment of sending, the app can't know whether it went out, so it asks you instead of risking a duplicate.
 - **Address suggestions** come from people you've written to, people who wrote to you, and Contacts if you allow access. Press Return for the first one.
 - **Formatting**: bold, italic, underline, strikethrough, lists and links in the message's toolbar; fonts, colours and alignment in the Format menu. Pasted text keeps its formatting but not its fonts and colours. A message without formatting is sent as plain text only.

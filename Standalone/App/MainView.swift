@@ -31,13 +31,12 @@ struct MainView: View {
                     .modifier(ToolbarFade(height: top, color: Style.content, spans: spans))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
                 ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest).ignoresSafeArea(edges: .top)
-                DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
-                    .modifier(ToolbarFade(height: top, color: Style.content, spans: spans))
+                DetailView(top: top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
             }
             .background { ToolbarBlur(height: top, lines: [sidebar, sidebar + 1 + list], spans: spans, items: model.toolbarItems) }
         }
         .navigationTitle(model.placeTitle)
-        .toolbar(id: "mail") { MailToolbar() }
+        .toolbar { MailToolbar() }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear {
             model.undoManager = undoManager
@@ -556,10 +555,11 @@ struct ConversationMenu: View {
 struct ExpiryMenu: View {
     @Environment(AppModel.self) private var model
     let conversations: [Conversation]
+    var anchor: String?
 
     var body: some View {
         Button("Expire After a Day") { model.setExpiry(conversations, .fleeting) }
-        Button("Expire After a Date…") { model.ask(.expiry, conversations) }
+        Button("Expire After a Date…") { model.ask(.expiry, conversations, from: anchor) }
         Button("Never Expire") { model.setExpiry(conversations, .needsAttention) }
         Button("Decide Automatically") { model.setExpiry(conversations, .unassessed) }
         if let sender = conversations.first?.latest.from, conversations.allSatisfy({ $0.latest.from.email == sender.email }),
@@ -576,12 +576,13 @@ struct ExpiryMenu: View {
 struct DueMenu: View {
     @Environment(AppModel.self) private var model
     let conversations: [Conversation]
+    var anchor: String?
 
     var body: some View {
         Button("Today") { set(0) }
         Button("Tomorrow") { set(1) }
         Button("In a Week") { set(7) }
-        Button("Other…") { model.ask(.due, conversations) }
+        Button("Other…") { model.ask(.due, conversations, from: anchor) }
         if conversations.contains(where: { $0.due != nil }) {
             Divider()
             Button("Remove Due Date") { model.setDue(conversations, nil) }
@@ -597,12 +598,13 @@ struct DueMenu: View {
 struct SnoozeMenu: View {
     @Environment(AppModel.self) private var model
     let conversations: [Conversation]
+    var anchor: String?
 
     var body: some View {
         ForEach(SnoozeTime.choices()) { t in
             Button("\(t.title), \(t.label)") { model.snooze(conversations, until: t.date) }
         }
-        Button("Other…") { model.ask(.snooze, conversations) }
+        Button("Other…") { model.ask(.snooze, conversations, from: anchor) }
         if conversations.contains(where: { $0.snoozedUntil != nil }) {
             Divider()
             Button("Return to Inbox Now") { model.snooze(conversations, until: nil) }
@@ -621,6 +623,7 @@ private extension SnoozeTime {
 struct LabelMenus: View {
     @Environment(AppModel.self) private var model
     let conversations: [Conversation]
+    var anchor: String?
 
     var body: some View {
         if let account = conversations.first?.accountID, conversations.allSatisfy({ $0.accountID == account }) {
@@ -636,7 +639,7 @@ struct LabelMenus: View {
             Menu("Move to") {
                 ForEach(labels, id: \.self) { l in Button(l) { model.move(conversations, to: l) } }
                 if !labels.isEmpty { Divider() }
-                Button(model.isGmail(account) ? "New Label…" : "New Folder…") { model.ask(.newLabel, conversations) }
+                Button(model.isGmail(account) ? "New Label…" : "New Folder…") { model.ask(.newLabel, conversations, from: anchor) }
             }
         }
     }

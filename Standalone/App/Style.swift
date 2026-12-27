@@ -57,7 +57,7 @@ struct FlatMenu<Content: View>: View {
 
     var body: some View {
         Menu { content } label: {
-            // A real label, so the customisation sheet and the overflow menu can name it.
+            // A real label, so VoiceOver can name it.
             Label(title, systemImage: icon).labelStyle(IconAndArrow())
         }
         .menuStyle(.button)

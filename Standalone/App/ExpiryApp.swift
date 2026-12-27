@@ -105,8 +105,9 @@ struct MailCommands: Commands {
             Button("Print…") { onSelection { Task { await model.printMessages() } } }.keyboardShortcut("p")
         }
         TextFormattingCommands()   // Format menu: bold, italic, fonts, alignment
-        ToolbarCommands()   // Customize Toolbar…
         CommandGroup(after: .toolbar) {
+            Button("Customize Message Actions…") { openWindow(id: "main"); model.actions.isCustomizing = true }
+            Divider()
             ArrangeMenu(model: model)
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }
             Divider()

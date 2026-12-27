@@ -38,13 +38,13 @@ They only decide when there is clear evidence. The first that fits wins.
 - **Handled mail never expires**: archived, flagged, given a due date, or snoozed.
 - Expired mail is archived, never deleted. **Expired** in the sidebar lists it, and moving a message back to the Inbox keeps it there.
 - A newer message can replace older ones from the same sender, such as delivery updates.
-- You can override any message (toolbar, Message menu or right-click), any sender, or anything a rule matches. Decisions are logged in Settings.
+- You can override any message (its header, Message menu or right-click), any sender, or anything a rule matches. Decisions are logged in Settings.
 - Mail that was in the Inbox before you added the account is left alone until you choose Settings > Expiry > Assess Existing Inbox.
 - A message stays at least 24 hours after the app first assesses it. The exception is mail replaced by a newer message, which goes at once, unless it was there before you added the account.
 - It runs only while the app is open. Closing the window is fine; quitting isn't. Settings > General > Open at Login keeps it running after a restart.
 
 ### Snoozing
-Snooze (toolbar, Message menu or right-click) hides a conversation from the Inbox until a time you choose. It then comes back at the top, unread, with a notification, and won't expire for at least another day. A new answer brings it back early. **Snoozed** in the sidebar lists what's hidden. Only this app hides it: other mail apps still show it in the Inbox.
+Snooze (the message's header, Message menu or right-click) hides a conversation from the Inbox until a time you choose. It then comes back at the top, unread, with a notification, and won't expire for at least another day. A new answer brings it back early. **Snoozed** in the sidebar lists what's hidden. Only this app hides it: other mail apps still show it in the Inbox.
 
 ### Unsubscribing
 Mail from a mailing list has an Unsubscribe link above its text, and says so once three or more of the sender's messages have expired. The app uses the first of these that the sender offers and confirms:
@@ -69,7 +69,7 @@ Passwords are kept in the Keychain. Mail is stored in the app's sandbox containe
 ## Mail's habits
 ⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–8 mailboxes, ⌘Z undo, ⌥⌘F search, ⌘F find in messages, ⌘G and ⇧⌘G next and previous match, ⌘P print. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
-The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
+The list is grouped by sender, with the sender of the newest message first. The View menu and the drop-down beside the search field also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
 
 Each message takes five lines: sender and time, subject, and three lines of text. Groups start folded, showing their three newest subjects and how many more there are. Select a group to read all its mail in the message pane, in the order of the list; each message is marked as read after a second on screen. Click the arrow, double-click, or press → or ← to unfold and fold it. Archive, delete and the other actions work on a whole selected group, and so does a right-click. A sender with only one message is shown as that message.
 
@@ -81,7 +81,7 @@ Next to each message and sender is a picture, the first of these that exists:
 
 Logos are fetched from the organisation's own site, once, when its mail first comes on screen or its picture is needed in the Dock, and kept on this Mac. No logo service is involved. A site may keep its icon on another host. The request doesn't say which message or address it is for, but it does tell the site that someone at your internet address looked. Turn it off in Settings > Senders. A logo is no proof that mail is genuine.
 
-Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it, with spaces and separators. Mail scrolls on under the toolbar, and is blurred only behind the items. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
+Each open message has a header with its actions, which stays in view while you scroll through it. The actions concern that message only; those in the Message menu and in the list's right-click menu concern the whole selection. Right-click a message, or choose View > Customize Message Actions…, to rearrange them, with spaces and separators. The sidebar and the list scroll on under the toolbar, and are blurred only behind its items. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
 
 The Dock icon shows the unread messages in the Inboxes of all accounts: up to three as a stack of their senders' pictures, the newest on top, and more than that as a number. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 

@@ -24,10 +24,10 @@ enum DemoData {
         var uid: UInt32 = 0
         @discardableResult
         func add(_ account: Account, _ from: String, _ subject: String, _ body: String, hours: Double, thread: String? = nil, labels: [String] = ["\\Inbox"],
-                 seen: Bool = true, html: Bool = false, list: Bool = false, _ category: Expiry.Category? = nil, days: Double = 0, reason: String = "") -> String {
+                 seen: Bool = true, html: Bool = false, list: Bool = false, type: String? = nil, _ category: Expiry.Category? = nil, days: Double = 0, reason: String = "") -> String {
             uid += 1
             let received = Date().addingTimeInterval(-hours * 3600)
-            let raw = "From: \(from)\r\nTo: \(account.address.full)\r\nSubject: \(subject)\r\nMessage-ID: <\(uid)@demo.example>\r\n\(list ? "List-Unsubscribe: <https://fold.example/leave>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : "")Content-Type: text/\(html ? "html" : "plain"); charset=utf-8\r\n\r\n\(body)"
+            let raw = "From: \(from)\r\nTo: \(account.address.full)\r\nSubject: \(subject)\r\nMessage-ID: <\(uid)@demo.example>\r\n\(list ? "List-Unsubscribe: <https://fold.example/leave>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : "")Content-Type: \(type ?? "text/\(html ? "html" : "plain"); charset=utf-8")\r\n\r\n\(body)"
             let gmail = account.id == g.id
             var f = FetchedMessage(uid: uid, flags: seen ? ["\\seen"] : [], internalDate: received, size: raw.utf8.count, body: Data(raw.utf8))
             f.gmailThreadID = gmail ? thread ?? "\(uid)" : nil
@@ -50,6 +50,23 @@ enum DemoData {
         add(g, "Parcel Post <noreply@parcels.example>", "Your parcel is out for delivery", "Good news. Your parcel arrives today between 13:00 and 15:00.", hours: 3, seen: false, .fleeting, reason: "A delivery update that matters only today.")
         add(g, "City Hall Tickets <tickets@cityhall.example>", "Your tickets: The Night Ferry, Friday 20:00", "<div style=\"padding:20px\"><h2 style=\"margin:0 0 8px\">The Night Ferry</h2><p>Doors open at 19:15. Show this email at the entrance.</p><p><b>Row F, seats 11 and 12</b></p><img src=\"https://cityhall.example/seat.png\"></div>", hours: 6, labels: ["\\Inbox", "Receipts"], html: true, .dated, days: 4, reason: "Tickets for a concert, useful until it is over.")
         add(w, "Priya Nair <priya@work.example>", "Contract draft, comments by Thursday", "Hi Sam,\n\nThe revised contract is ready. Could you send me your comments by Thursday?\n\nThanks,\nPriya", hours: 8, .needsAttention, reason: "Asks for comments by a deadline.")
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "en_US_POSIX")
+        stamp.dateFormat = "yyyyMMdd'T'100000"
+        let day = stamp.string(from: Date().addingTimeInterval(3 * 86_400))
+        add(w, "Priya Nair <priya@work.example>", "Invitation: Contract review", """
+        --part\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLet's go through the comments together. The agenda is attached.\r
+        --part\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\n\r
+        BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:review@demo.example\r\nORGANIZER;CN=Priya Nair:mailto:priya@work.example\r
+        ATTENDEE;CN=Sam Rivera;PARTSTAT=NEEDS-ACTION:mailto:sam@work.example\r\nDTSTART:\(day)\r\nDURATION:PT45M\r
+        SUMMARY:Contract review\r\nLOCATION:Room 4\r\nEND:VEVENT\r\nEND:VCALENDAR\r
+        --part\r\nContent-Type: text/plain; charset=utf-8; name="Agenda.txt"\r\nContent-Disposition: attachment; filename="Agenda.txt"\r\n\r
+        1. Comments so far\r\n2. Payment terms\r\n3. Next steps\r
+        --part\r\nContent-Type: text/csv; charset=utf-8\r\nContent-Disposition: attachment; filename="Milestones.csv"\r\n\r
+        Milestone,Date\r\nDraft,12 January\r\nSigned,30 January\r
+        --part--\r
+
+        """, hours: 5, seen: false, type: "multipart/mixed; boundary=part", .dated, days: 3, reason: "Has a calendar event.")
         let flagged = add(w, "Building Office <office@building.example>", "Boiler inspection next week", "The annual inspection is next Tuesday. Please leave access to the cupboard in the hall.", hours: 20)
         add(g, "The Weekly Fold <hello@fold.example>", "Ten paper planes that really fly", "This week: ten designs, one sheet of paper each, and a glider that stays up for twelve seconds.", hours: 15, list: true, .fleeting, reason: "A newsletter with nothing to act on.")
         for (i, subject) in ["A kite from a single sheet", "Folding maps back the way they came", "Paper boats, tested in the rain", "The crane, step by step", "Which paper folds best?"].enumerated() {

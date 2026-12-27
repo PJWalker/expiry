@@ -16,52 +16,138 @@ struct DetailView: View {
     }
 }
 
-/// One slim row of plain icons. Hiding the shared background is what removes the glass capsules.
-struct MailToolbar: ToolbarContent {
+/// One slim row of plain icons, which the user can rearrange. Hiding the shared background is what removes the glass capsules.
+struct MailToolbar: CustomizableToolbarContent {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
     private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
 
-    var body: some ToolbarContent {
+    var body: some CustomizableToolbarContent {
         let none = model.selected.isEmpty, one = model.selected.count == 1
-        ToolbarItem(placement: .navigation) {
-            HStack(spacing: 1) {
-                button(model.showsSidebar ? "Hide sidebar" : "Show sidebar", "sidebar.left") { model.showsSidebar.toggle() }
-                button("Get all new mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
-                button("New message", "square.and.pencil") { open(model.newDraft()) }.disabled(model.accounts.isEmpty)
+        Group {
+            item("refresh", .navigation) {
+                button("Get New Mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
             }
-        }
-        .sharedBackgroundVisibility(.hidden)
-        ToolbarItem(placement: .principal) { SearchField().environment(model) }
-            .sharedBackgroundVisibility(.hidden)
-        ToolbarItem(placement: .primaryAction) {
-            HStack(spacing: 8) {
-                FlatMenu(title: "Group and sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) }
-                HStack(spacing: 1) {
-                    button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox)
-                    button("Delete", "trash") { model.trash() }.disabled(none)
-                    button(model.selectionIsJunk ? "Not junk" : "Move to Junk", "xmark.bin") { model.junk() }.disabled(none)
-                }
-                HStack(spacing: 1) {
-                    button("Reply", "arrowshape.turn.up.left") { open(model.reply(all: false)) }.disabled(!one)
-                    button("Reply all", "arrowshape.turn.up.left.2") { open(model.reply(all: true)) }.disabled(!one)
-                    button("Forward", "arrowshape.turn.up.right") { Task { open(await model.forward()) } }.disabled(!one)
-                }
-                HStack(spacing: 1) {
-                    button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
-                    FlatMenu(title: "Due date", icon: "calendar") { DueMenu(conversations: model.selected).environment(model) }.disabled(none)
-                    FlatMenu(title: "Expiry", icon: "hourglass") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none)
-                    FlatMenu(title: "Label or move", icon: "tag") { LabelMenus(conversations: model.selected).environment(model) }.disabled(none)
-                }
+            item("compose", .navigation) {
+                button("New Message", "square.and.pencil") { open(model.newDraft()) }.disabled(model.accounts.isEmpty)
             }
+            // It can be moved but not removed, or the search command would have nowhere to go.
+            item("search", .navigation) { ListAligned { SearchField() }.environment(model) }
+                .customizationBehavior(.reorderable)
         }
-        .sharedBackgroundVisibility(.hidden)
+        // One of each spacer here also puts them in the customisation sheet, where they can be added any number of times.
+        ToolbarSpacer(.flexible, placement: .primaryAction)
+        Group {
+            item("arrange") { FlatMenu(title: "Group and Sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) } }
+            item("archive") { button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox) }
+            item("delete") { button("Delete", "trash") { model.trash() }.disabled(none) }
+            item("junk") { button(model.selectionIsJunk ? "Not Junk" : "Move to Junk", "xmark.bin") { model.junk() }.disabled(none) }
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        Group {
+            item("reply") { button("Reply", "arrowshape.turn.up.left") { open(model.reply(all: false)) }.disabled(!one) }
+            item("replyAll") { button("Reply All", "arrowshape.turn.up.left.2") { open(model.reply(all: true)) }.disabled(!one) }
+            item("forward") { button("Forward", "arrowshape.turn.up.right") { Task { open(await model.forward()) } }.disabled(!one) }
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        Group {
+            item("flag") {
+                button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
+            }
+            item("due") { FlatMenu(title: "Due Date", icon: "calendar") { DueMenu(conversations: model.selected).environment(model) }.disabled(none) }
+            item("expiry") { FlatMenu(title: "Expiry", icon: "hourglass") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none) }
+            item("label") { FlatMenu(title: "Label or Move", icon: "tag") { LabelMenus(conversations: model.selected).environment(model) }.disabled(none) }
+        }
+        Group {
+            // Only in the customisation sheet at first.
+            item("read", shows: false) {
+                button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread", model.selectionIsUnread ? "envelope.open" : "envelope.badge") { model.toggleRead() }.disabled(none)
+            }
+            item("inbox", shows: false) {
+                button("Move to Inbox", "tray.and.arrow.down") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
+            }
+            // macOS has no separators for toolbars any more. Other items than spaces can only be added once, so there are a few.
+            separator(1)
+            separator(2)
+            separator(3)
+            separator(4)
+        }
+    }
+
+    private func separator(_ n: Int) -> some CustomizableToolbarContent {
+        item("separator\(n)", shows: false) {
+            // The label is what the customisation sheet calls it.
+            SwiftUI.Label { Text("Separator") } icon: { Style.line.frame(width: 1, height: 16) }
+                .labelStyle(.iconOnly).frame(width: 9, height: 24).accessibilityHidden(true)
+        }
+    }
+
+    private func item(_ id: String, _ placement: ToolbarItemPlacement = .primaryAction, shows: Bool = true,
+                      @ViewBuilder _ content: () -> some View) -> some CustomizableToolbarContent {
+        ToolbarItem(id: id, placement: placement, showsByDefault: shows, content: content).sharedBackgroundVisibility(.hidden)
     }
 
     private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { SwiftUI.Label(title, systemImage: icon) }.buttonStyle(FlatButtonStyle()).help(title)
     }
+}
+
+/// Gives its content the left and right edges of the message list, as far as the items before it leave room.
+private struct ListAligned<Content: View>: View {
+    @Environment(AppModel.self) private var model
+    @ViewBuilder let content: Content
+    /// Where the toolbar put this item, in the window.
+    @State private var x: CGFloat?
+
+    var body: some View {
+        let list = model.listColumn
+        let start = x ?? list.minX
+        // Moved to the right of the list, it can't line up any more, so it just keeps a useful width.
+        let gap = start < list.maxX - 120 ? max(0, list.minX + 8 - start) : 0
+        let width = start < list.maxX - 120 ? list.maxX - 8 - start - gap : 200
+        content.frame(width: max(120, width)).padding(.leading, gap).padding(.trailing, 8)
+            .background(alignment: .leading) { WindowPosition { x = $0 }.frame(width: 1) }
+    }
+}
+
+/// Reports where it is in the window. A toolbar item isn't told when the items before it change.
+private struct WindowPosition: NSViewRepresentable {
+    let changed: (CGFloat) -> Void
+
+    final class Probe: NSView {
+        var changed: (CGFloat) -> Void = { _ in }
+        private var last: CGFloat?
+        private var observers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            // Moving the toolbar item moves a view around this one. A window update only follows an event.
+            var watched: [(Notification.Name, AnyObject)] = [(NSWindow.didUpdateNotification, window)]
+            var parent = superview
+            while let p = parent { p.postsFrameChangedNotifications = true; watched.append((NSView.frameDidChangeNotification, p)); parent = p.superview }
+            observers = watched.map { name, object in
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.measure() }
+                }
+            }
+            measure()
+        }
+
+        private func measure() {
+            guard window != nil else { return }
+            let x = convert(bounds, to: nil).minX
+            if let last, abs(last - x) < 0.5 { return }
+            last = x
+            DispatchQueue.main.async { [changed] in changed(x) }   // not in the middle of a layout
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ v: Probe, context: Context) { v.changed = changed }
 }
 
 struct ConversationView: View {

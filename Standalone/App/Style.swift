@@ -1,11 +1,11 @@
 import AppKit
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// The flat, compact look shared with FinderPlus: opaque panes, hairlines, no glass.
 enum Style {
     static let radius: CGFloat = 5
     static let sidebarRow: CGFloat = 24
-    static let statusBar: CGFloat = 24
 
     static let sidebar = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.945, alpha: 1)
@@ -19,10 +19,11 @@ enum Style {
     static let quietSelection = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
 }
 
-/// A borderless icon that gets a fill only under the pointer.
+/// A borderless icon that gets a fill only under the pointer, and fades when its window is inactive.
 struct FlatButtonStyle: ButtonStyle {
     var width: CGFloat = 28
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.appearsActive) private var isActive
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
@@ -30,7 +31,7 @@ struct FlatButtonStyle: ButtonStyle {
             .labelStyle(.iconOnly)
             .font(.system(size: 13))
             .foregroundStyle(.primary)
-            .opacity(isEnabled ? 0.75 : 0.3)
+            .opacity((isEnabled ? 0.75 : 0.3) * (isActive ? 1 : 0.5))
             .frame(width: width, height: 24)
             .background(configuration.isPressed ? Style.pressed : isHovered && isEnabled ? Style.hover : .clear, in: .rect(cornerRadius: Style.radius))
             .contentShape(.rect)
@@ -46,18 +47,23 @@ struct FlatMenu<Content: View>: View {
 
     var body: some View {
         Menu { content } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon).frame(width: 18)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
+            // A real label, so the customisation sheet and the overflow menu can name it.
+            Label(title, systemImage: icon).labelStyle(IconAndArrow())
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(FlatButtonStyle(width: 38))
         .fixedSize()
         .help(title)
+    }
+}
+
+private struct IconAndArrow: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.frame(width: 18)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).accessibilityHidden(true)
+        }
     }
 }
 
@@ -88,14 +94,86 @@ struct ColumnDivider: View {
     }
 }
 
-/// A plain strip behind the toolbar's buttons, because a scrolling column runs on underneath them.
-struct UnderToolbar: ViewModifier {
+/// A column scrolls on under the toolbar, where it fades into its own colour. `ToolbarBlur` blurs it as well.
+/// The system's own scroll edge effect needs the toolbar's background, which brings a hard line and a tint.
+struct ToolbarFade: ViewModifier {
+    static let overlap: CGFloat = 12
     let height: CGFloat
     let color: Color
 
     func body(content: Content) -> some View {
-        content.overlay(alignment: .top) { color.frame(height: height).allowsHitTesting(false) }
+        content.overlay(alignment: .top) {
+            LinearGradient(colors: [color.opacity(0.9), color.opacity(0.65), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: height + Self.overlap).offset(y: -height)
+                .allowsHitTesting(false)
+        }
     }
+}
+
+/// Blurs the top of the window's content, more and more towards the edge: each layer reaches less far down,
+/// and blurs what the ones below it already blurred.
+struct ToolbarBlur: NSViewRepresentable {
+    let height: CGFloat
+    /// Where the sidebar ends. Its line stays sharp up to the top.
+    let line: CGFloat
+
+    /// A layer blurs only what lies beside it in the same view, so these go next to the window's content, under the toolbar.
+    final class Marker: NSView {
+        var height: CGFloat = 0 { didSet { if height != oldValue { arrange() } } }
+        var line: CGFloat = 0 { didSet { if line != oldValue { arrange() } } }
+        private let divider = Divider()
+        private let layers: [NSView] = (0..<10).map { Layer(radius: 0.4 + 0.25 * Double($0)) }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (layers + [divider]).forEach { $0.removeFromSuperview() }
+            guard let content = window?.contentView, let frame = content.superview else { return }
+            var below: NSView = content
+            for l in layers + [divider] {
+                frame.addSubview(l, positioned: .above, relativeTo: below)
+                below = l
+            }
+            arrange()
+        }
+
+        private func arrange() {
+            guard let content = window?.contentView else { return }
+            for (i, l) in layers.enumerated() {
+                let h = height * (1 - CGFloat(i) / CGFloat(layers.count + 2))
+                l.frame = NSRect(x: content.frame.minX, y: content.frame.maxY - h, width: content.frame.width, height: h)
+                l.autoresizingMask = [.width, .minYMargin]
+            }
+            divider.frame = NSRect(x: content.frame.minX + line, y: content.frame.maxY - height, width: 1, height: height)
+            divider.autoresizingMask = [.minYMargin]
+        }
+    }
+
+    final class Divider: NSView {
+        override func draw(_ dirtyRect: NSRect) { NSColor(Style.line).setFill(); bounds.fill() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    /// In steps too small to see, because a layer with a gradient mask doesn't blur at all.
+    final class Layer: NSView {
+        init(radius: Double) {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layerUsesCoreImageFilters = true
+            let blur = CIFilter.gaussianBlur()
+            blur.radius = Float(radius)
+            // Near the window's edges the blur takes in the nothing outside, which would make the window see-through there.
+            let opaque = CIFilter.colorMatrix()
+            opaque.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+            opaque.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+            backgroundFilters = [blur, opaque]
+            layer?.masksToBounds = true
+        }
+        required init?(coder: NSCoder) { nil }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ v: Marker, context: Context) { v.height = height; v.line = line }
 }
 
 /// Turns off the list's own selection drawing and row gaps, so rows can draw the flat one.
@@ -137,15 +215,16 @@ private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
     return nil
 }
 
-/// The pale rounded field in the middle of the toolbar.
+/// The pale rounded field above the message list.
 struct SearchField: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.appearsActive) private var isActive
     @State private var isFocused = false
 
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 16)
+            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).opacity(isActive ? 1 : 0.5).frame(width: 16)
             PlainTextField(prompt: "Search \(model.placeTitle)", text: $model.search, isFocused: $isFocused, focusRequests: model.searchRequests) {
                 Task { await model.searchServer() }
             }
@@ -155,7 +234,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 5)
-        .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
+        .frame(height: 24)
         .background(isFocused ? Style.content : Style.hover, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
     }

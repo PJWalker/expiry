@@ -9,9 +9,11 @@ import UniformTypeIdentifiers
 /// the organisation's logo, and else initials.
 @MainActor @Observable
 final class Avatars {
-    private var chosen: [String: NSImage] = [:]      // by address
-    private var people: [String: NSImage] = [:]      // by address
-    private var logos: [String: NSImage] = [:]       // by domain
+    private var chosen: [String: NSImage] = [:] { didSet { changed() } }     // by address
+    private var people: [String: NSImage] = [:] { didSet { changed() } }     // by address
+    private var logos: [String: NSImage] = [:] { didSet { changed() } }      // by domain
+    /// For the Dock, which SwiftUI doesn't keep up to date.
+    @ObservationIgnored var changed: () -> Void = {}
     var fetchesLogos = UserDefaults.standard.object(forKey: "logos") as? Bool ?? true {
         didSet { UserDefaults.standard.set(fetchesLogos, forKey: "logos"); asked = [:]; if !fetchesLogos { logos = [:] } }
     }
@@ -42,7 +44,7 @@ final class Avatars {
 
     func hasChosen(_ email: String) -> Bool { chosen[email.lowercased()] != nil }
 
-    /// Called when a sender comes on screen, so nothing is fetched for mail that nobody looks at.
+    /// Called when a sender comes on screen, in the list or in the Dock, so nothing is fetched for mail that nobody looks at.
     func load(_ email: String, own: Set<String>) async {
         guard !isDemo, fetchesLogos, let domain = SenderIdentity.organisation(email), logos[domain] == nil,
               // Colleagues would all look the same.
@@ -310,6 +312,18 @@ struct AvatarView: View {
     var body: some View {
         // A logo makes mail look genuine, which junk shouldn't get help with.
         let picture = model.avatars.picture(of: sender.email, allowsLogo: !model.selectionIsJunk)
+        AvatarFace(sender: sender, picture: picture, size: size)
+            .accessibilityHidden(true)   // the name is always next to it
+            .task(id: sender.email + "\(model.avatars.fetchesLogos)") { if !model.selectionIsJunk { await model.avatars.load(sender.email, own: model.ownAddresses) } }
+    }
+}
+
+struct AvatarFace: View {
+    let sender: Address
+    let picture: NSImage?
+    let size: CGFloat
+
+    var body: some View {
         Group {
             if let picture {
                 Image(nsImage: picture).resizable().interpolation(.high).scaledToFill()
@@ -321,8 +335,6 @@ struct AvatarView: View {
         .frame(width: size, height: size)
         .clipShape(.circle)
         .overlay { Circle().strokeBorder(Style.line, lineWidth: picture == nil ? 0 : 0.5) }
-        .accessibilityHidden(true)   // the name is always next to it
-        .task(id: sender.email + "\(model.avatars.fetchesLogos)") { if !model.selectionIsJunk { await model.avatars.load(sender.email, own: model.ownAddresses) } }
     }
 
     /// Muted, so a list full of them stays calm, and dark enough for white letters.
@@ -330,6 +342,48 @@ struct AvatarView: View {
         (0.36, 0.50, 0.70), (0.30, 0.56, 0.55), (0.40, 0.56, 0.38), (0.62, 0.52, 0.28), (0.72, 0.45, 0.30),
         (0.70, 0.40, 0.42), (0.66, 0.42, 0.58), (0.52, 0.44, 0.68), (0.42, 0.46, 0.62), (0.50, 0.50, 0.50),
     ].map { Color(red: $0.0, green: $0.1, blue: $0.2) }
+}
+
+/// The app's Dock tile. For a few unread messages it shows who they are from, for more than that how many there are.
+@MainActor
+enum DockBadge {
+    static let most = 3
+
+    /// - faces: the senders of the unread messages, newest first. Only used up to `most`.
+    static func show(count: Int, faces: [(sender: Address, picture: NSImage?)]) {
+        let tile = NSApplication.shared.dockTile
+        guard (1...most).contains(count), !faces.isEmpty else {
+            if tile.contentView != nil { tile.contentView = nil; tile.display() }
+            tile.badgeLabel = count == 0 ? nil : "\(count)"
+            return
+        }
+        tile.badgeLabel = nil
+        let renderer = ImageRenderer(content: Tile(faces: faces))
+        renderer.scale = 2
+        guard let image = renderer.nsImage else { tile.contentView = nil; tile.badgeLabel = "\(count)"; return tile.display() }
+        let view = NSImageView(image: image)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        tile.contentView = view
+        tile.display()
+    }
+
+    private struct Tile: View {
+        let faces: [(sender: Address, picture: NSImage?)]
+
+        var body: some View {
+            ZStack(alignment: .topTrailing) {
+                Image(nsImage: NSApplication.shared.applicationIconImage).resizable()
+                // The newest is on top, in the corner where the number would be. Older ones look out from behind it.
+                ForEach(Array(faces.enumerated().reversed()), id: \.offset) { i, face in
+                    AvatarFace(sender: face.sender, picture: face.picture, size: 50)
+                        .padding(2.5).background(.white, in: .circle)
+                        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+                        .offset(x: -CGFloat(i) * 27)
+                }
+            }
+            .frame(width: 128, height: 128)
+        }
+    }
 }
 
 /// Choosing a sender's picture, in the right-click menu.

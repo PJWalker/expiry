@@ -218,6 +218,13 @@ private struct SendersPane: View {
                 Spacer()
                 TextField("Filter", text: $search).frame(width: 160)
             }.padding(10)
+            Divider()
+            HStack {
+                @Bindable var avatars = model.avatars
+                Toggle("Show logos from senders' websites", isOn: $avatars.fetchesLogos)
+                    .help("Each logo is fetched once, from the organisation's own site, and kept on this Mac.")
+                Spacer()
+            }.padding(10)
         }
     }
 

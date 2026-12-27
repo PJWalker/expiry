@@ -247,7 +247,8 @@ struct ConversationListView: View {
             ForEach(model.groups) { g in
                 let hasHeading = model.hasHeading(g), isOpen = model.isOpen(g)
                 if hasHeading {
-                    flat(GroupHeading(group: g, isOpen: isOpen, isStrong: isStrong(g.id)) {
+                    flat(GroupHeading(group: g, sender: model.grouping == .sender ? g.conversations.first.map { model.correspondent($0) } : nil,
+                                      isOpen: isOpen, isStrong: isStrong(g.id)) {
                         model.toggleGroup(g.id)
                         isFocused = true
                     }, id: g.id, hasLine: !isOpen)
@@ -344,6 +345,8 @@ struct ConversationListView: View {
 /// Selecting it shows all its mail. The arrow or a double-click unfolds it.
 struct GroupHeading: View {
     let group: ConversationGroup
+    /// Only when grouping by sender.
+    let sender: Address?
     let isOpen: Bool
     /// On the accent-coloured selection, text turns white.
     let isStrong: Bool
@@ -352,7 +355,7 @@ struct GroupHeading: View {
     var body: some View {
         let main = isStrong ? Color.white : .primary
         let recent = isOpen ? [] : group.mostRecent(3), more = group.conversations.count - recent.count
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             Button(action: toggle) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
@@ -360,6 +363,7 @@ struct GroupHeading: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isOpen ? "Fold \(group.title)" : "Unfold \(group.title)")
+            if let sender { AvatarView(sender: sender, size: isOpen ? 16 : 32).padding(.top, isOpen ? 0 : 1).padding(.trailing, isOpen ? 6 : 8) }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(group.title).font(.system(size: 13, weight: group.unread > 0 ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
@@ -402,10 +406,11 @@ struct ConversationRow: View {
     var body: some View {
         let c = conversation
         let main = isStrong ? Color.white : .primary
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .top, spacing: 0) {
             Circle().fill(c.isUnread ? (isStrong ? .white : Color.accentColor) : .clear).frame(width: 7, height: 7)
-                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 0.5 }
+                .frame(width: 12, height: 16, alignment: .leading)
                 .accessibilityLabel(c.isUnread ? "Unread" : "").accessibilityHidden(!c.isUnread)
+            AvatarView(sender: model.correspondent(c)).padding(.top, 1).padding(.trailing, 8)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     Text(who).font(.system(size: 13, weight: c.isUnread ? .semibold : .regular)).foregroundStyle(main).lineLimit(1)
@@ -500,6 +505,9 @@ struct ConversationMenu: View {
         Menu("Due Date") { DueMenu(conversations: cs) }
         if cs.contains(where: { $0.messages.contains(where: \.isInInbox) }) { Menu("Snooze") { SnoozeMenu(conversations: cs) } }
         LabelMenus(conversations: cs)
+        if let sender = cs.first.map({ model.correspondent($0) }), cs.allSatisfy({ model.correspondent($0).email.lowercased() == sender.email.lowercased() }) {
+            PictureMenu(sender: sender)
+        }
         Divider()
         if cs.contains(where: { $0.messages.contains(where: \.isInInbox) }) {
             Button("Archive") { model.archive(cs) }

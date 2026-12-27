@@ -32,6 +32,7 @@ final class AppModel {
 
     let store: MailStore
     let isDemo: Bool
+    let avatars: Avatars
     private let engine: ExpiryEngine
     private let assessor = OnDeviceAssessor()
     @ObservationIgnored private var services: [String: SyncService] = [:]
@@ -62,6 +63,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(sort.rawValue, forKey: "sort"); reload() }
     }
     private(set) var counts: [Place: Int] = [:]
+    /// Who the newest unread Inbox messages are from, newest first. For the Dock.
+    @ObservationIgnored private var unread: [Address] = []
     private(set) var revision = 0
     private(set) var syncing: Set<String> = []
     private(set) var problems: [String: String] = [:]     // account id, or "expiry"
@@ -104,7 +107,9 @@ final class AppModel {
         store.loggingEnabled = UserDefaults.standard.object(forKey: "logDecisions") as? Bool ?? true
         engine = ExpiryEngine(store: store, assessor: assessor)
         notifier = Notifier(store: store)
-        if isDemo { DemoData.fill(store) }
+        avatars = Avatars(directory: dir, isDemo: isDemo)
+        if isDemo { DemoData.fill(store); avatars.fillDemo() }
+        avatars.changed = { [weak self] in self?.showBadge() }
         reload()
         if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
     }
@@ -115,6 +120,7 @@ final class AppModel {
         store.onChange { [weak self] in Task { @MainActor in self?.scheduleReload() } }
         showBadge()   // macOS clears the one set in init when launching finishes
         guard !isDemo, expiryLoop == nil else { return }
+        Task { await avatars.loadContacts() }
         for a in accounts { startSync(a) }
         expiryLoop = Task { [weak self] in
             while !Task.isCancelled {
@@ -290,6 +296,8 @@ final class AppModel {
             }
         }
         self.counts = counts
+        unread = all.filter { MailView.inbox.contains($0) && !$0.seen }.sorted { ($0.arrived, $0.id) > ($1.arrived, $1.id) }
+            .prefix(DockBadge.most).map(\.from)
         showBadge()
         setWakeTimer(all.compactMap(\.snoozedUntil).min())
         notifier.check()
@@ -297,8 +305,9 @@ final class AppModel {
     }
 
     private func showBadge() {
-        let unread = counts[Place(accountID: nil, view: .inbox)] ?? 0
-        NSApplication.shared.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
+        let count = counts[Place(accountID: nil, view: .inbox)] ?? 0
+        DockBadge.show(count: count, faces: unread.map { ($0, avatars.picture(of: $0.email, allowsLogo: true)) })
+        if count <= DockBadge.most { for a in unread { Task { await avatars.load(a.email, own: ownAddresses) } } }
     }
 
     var placeTitle: String {
@@ -351,6 +360,8 @@ final class AppModel {
     func conversations(in ids: Set<String>) -> [Conversation] {
         groups.flatMap { g in ids.contains(g.id) ? g.conversations : g.conversations.filter { ids.contains($0.id) } }
     }
+    /// The other side of a conversation: who wrote to the user, or whom the user wrote to.
+    func correspondent(_ c: Conversation) -> Address { c.correspondent(own: ownAddresses, in: place?.view ?? .inbox) }
     var ownAddresses: Set<String> { Set(accounts.map { $0.address.email.lowercased() }) }
 
     func labels(of accountID: String) -> [String] {

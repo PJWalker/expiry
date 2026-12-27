@@ -32,6 +32,8 @@ struct MailToolbar: CustomizableToolbarContent {
             item("compose", .navigation) {
                 button("New Message", "square.and.pencil") { open(model.newDraft()) }.disabled(model.accounts.isEmpty)
             }
+            // Not a ToolbarSpacer: it would share the free room equally with the one after the search field, and end anywhere.
+            item("listSpace", .navigation) { SpaceToList().environment(model) }
             // It can be moved but not removed, or the search command would have nowhere to go.
             item("search", .navigation) { ListAligned { SearchField() }.environment(model) }
                 .customizationBehavior(.reorderable)
@@ -111,6 +113,21 @@ private struct ListAligned<Content: View>: View {
     }
 }
 
+/// Stretches from the buttons above the sidebar to the message list.
+private struct SpaceToList: View {
+    @Environment(AppModel.self) private var model
+    @State private var x: CGFloat?
+
+    var body: some View {
+        // The toolbar puts some room between items too. `ListAligned` makes up what's left.
+        let width = x.map { max(1, model.listColumn.minX - 8 - $0) } ?? 24
+        // The label is what the customisation sheet calls it.
+        SwiftUI.Label { Text("Space to Message List") } icon: { Color.clear.frame(width: width, height: 24) }
+            .labelStyle(.iconOnly).accessibilityHidden(true)
+            .background(alignment: .leading) { WindowPosition { x = $0 }.frame(width: 1) }
+    }
+}
+
 /// Reports where it is in the window. A toolbar item isn't told when the items before it change.
 private struct WindowPosition: NSViewRepresentable {
     let changed: (CGFloat) -> Void
@@ -138,7 +155,8 @@ private struct WindowPosition: NSViewRepresentable {
         }
 
         private func measure() {
-            guard window != nil else { return }
+            // The customisation sheet shows copies of the items. Where those are says nothing about the toolbar.
+            guard let window, window.sheetParent == nil, !window.isSheet else { return }
             let x = convert(bounds, to: nil).minX
             if let last, abs(last - x) < 0.5 { return }
             last = x

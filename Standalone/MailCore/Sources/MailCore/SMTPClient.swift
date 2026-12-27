@@ -59,8 +59,11 @@ public struct SMTPClient {
         // All or nothing: a refused recipient stops the send before any content goes out.
         for a in Set(to).sorted() { try await command(r, "RCPT TO:<\(a)>", expect: 2) }
         try await command(r, "DATA", expect: 3)
-        try await transport.write(Self.stuffed(message))
-        let done = try await r.reply()
+        let done: (code: Int, lines: [String])
+        do {
+            try await transport.write(Self.stuffed(message))
+            done = try await r.reply()
+        } catch { throw MailError.unconfirmed }
         guard done.code / 100 == 2 else { throw MailError.server(done.lines.joined(separator: " ")) }
         _ = try? await command(r, "QUIT", expect: 2)
     }

@@ -65,6 +65,8 @@ struct FlatMenu<Content: View>: View {
         .buttonStyle(FlatButtonStyle(width: 38))
         .fixedSize()
         .help(title)
+        // With this look, VoiceOver can't find the menu, and a stand-in for it doesn't open. So it gets the choices themselves.
+        .accessibilityRepresentation { VStack { content }.accessibilityElement(children: .contain).accessibilityLabel(title) }
     }
 }
 

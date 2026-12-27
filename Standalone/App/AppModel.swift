@@ -1,12 +1,15 @@
 import AppKit
 import MailCore
 import SwiftUI
+import UserNotifications
 
 /// A message being written, in its own window.
-struct ComposeDraft: Identifiable {
+struct ComposeDraft: Identifiable, Equatable {
     let id = UUID()
+    /// Its body is empty until it is sent or saved: `text` holds what is written.
     var message: OutgoingMessage
     var accountID: String
+    var text = NSAttributedString()
     var to = ""
     var cc = ""
     var bcc = ""
@@ -15,12 +18,22 @@ struct ComposeDraft: Identifiable {
     var needsSaving = false      // an earlier attempt to save it failed
 }
 
-/// A date the user is choosing, for a due date, an expiry or snoozing.
-struct DatePrompt: Identifiable {
-    enum Kind { case due, expiry, snooze }
+/// Something the user is asked for about conversations, in a popover beside them: a date, or a new label's name.
+struct Prompt: Identifiable {
+    enum Kind { case due, expiry, snooze, newLabel }
     let id = UUID()
     var kind: Kind
     var conversations: [Conversation]
+    /// The row of the message list it points at.
+    var row: String
+}
+
+/// Something that went wrong. It stays at the bottom of the sidebar until the user closes it.
+struct Notice: Identifiable {
+    let id = UUID()
+    var text: String
+    /// A message that couldn't be saved, and can be opened again.
+    var draft: UUID?
 }
 
 @MainActor @Observable
@@ -69,12 +82,12 @@ final class AppModel {
     private(set) var syncing: Set<String> = []
     private(set) var problems: [String: String] = [:]     // account id, or "expiry"
     private(set) var isAssessing = false
-    var alert: String?
+    private(set) var notices: [Notice] = []
     /// Goes up when the search field should take the keyboard.
     var searchRequests = 0
     /// Where the message list is in the window. The search field lines up with it.
     var listColumn = CGRect.zero
-    var datePrompt: DatePrompt?
+    var prompt: Prompt?
     let finder = MessageFinder()
     /// Messages whose remote images the user asked for.
     var allowsImages: Set<String> = []
@@ -93,6 +106,15 @@ final class AppModel {
     @ObservationIgnored private var drafts: [UUID: ComposeDraft] = [:]
     /// Messages with text that is neither sent nor saved. Quitting would lose it.
     @ObservationIgnored private(set) var unsent: Set<UUID> = []
+    /// Finished messages: held back for Undo Send, scheduled, or waiting for the network.
+    @ObservationIgnored private(set) var outbox: Outbox!
+    /// Messages to open in their own windows. The main window does so.
+    var composeRequests: [UUID] = []
+    /// UndoManager doesn't keep its targets alive.
+    @ObservationIgnored private var undoTargets: [UUID: NSObject] = [:]
+    /// Signatures and templates.
+    var writing = WritingSettings() { didSet { if writing != oldValue { store.writing = writing } } }
+    private(set) var addressBook = AddressBook()
     func setUnsent(_ id: UUID, _ on: Bool) { if on { unsent.insert(id) } else { unsent.remove(id) } }
 
     init() {
@@ -114,8 +136,34 @@ final class AppModel {
         avatars = Avatars(directory: dir, isDemo: isDemo)
         if isDemo { DemoData.fill(store); avatars.fillDemo() }
         avatars.changed = { [weak self] in self?.showBadge() }
+        writing = store.writing
+        outbox = Outbox(store: store) { [weak self] m in
+            guard let self else { throw CancellationError() }
+            try await deliver(m)
+        }
+        outbox.onSent = { [weak self] m in
+            guard let self else { return }
+            forgetUndo(m.id)
+            Task { await self.sync(m.accountID) }
+        }
+        outbox.onFailure = { [weak self] m in self?.sendingFailed(m) }
         reload()
         if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
+    }
+
+    // MARK: Telling and asking the user
+
+    func report(_ text: String, draft: UUID? = nil) {
+        notices.removeAll { $0.text == text && $0.draft == draft }
+        notices.append(Notice(text: text, draft: draft))
+    }
+
+    func close(_ n: Notice) { notices.removeAll { $0.id == n.id } }
+
+    func ask(_ kind: Prompt.Kind, _ cs: [Conversation]) {
+        guard let first = cs.first else { return }
+        let group = groups.first { $0.conversations.contains { $0.id == first.id } }
+        prompt = Prompt(kind: kind, conversations: cs, row: group.flatMap { hasHeading($0) && !isOpen($0) ? $0.id : nil } ?? first.id)
     }
 
     // MARK: Running
@@ -123,9 +171,17 @@ final class AppModel {
     func start() async {
         store.onChange { [weak self] in Task { @MainActor in self?.scheduleReload() } }
         showBadge()   // macOS clears the one set in init when launching finishes
+        if isDemo {
+            outbox.start()
+            if CommandLine.arguments.contains("--compose"), let d = reply(to: conversations.first?.latest, all: true) { composeRequests.append(open(d)) }
+        }
         guard !isDemo, expiryLoop == nil else { return }
         Task { await avatars.loadContacts() }
         for a in accounts { startSync(a) }
+        composeRequests += outbox.unfinished.compactMap { takeBack($0.id) }
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.reminder])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.reminder])
+        outbox.start()   // needs the accounts' connections
         expiryLoop = Task { [weak self] in
             while !Task.isCancelled {
                 self?.wakeSnoozed()   // the timer misses changes to the Mac's clock
@@ -523,7 +579,7 @@ final class AppModel {
         do {
             try await services[accountID]?.createLabel(name)
             if isGmail(accountID) { setLabel(name, on: true, cs) } else { move(cs, to: name) }
-        } catch { alert = error.localizedDescription }
+        } catch { report(error.localizedDescription) }
     }
 
     private func inboxIDs(_ cs: [Conversation]) -> [String] {
@@ -568,7 +624,7 @@ final class AppModel {
 
     func unsubscribe(from m: MessageRecord, _ ways: [Unsubscribe]) async {
         let sender = m.from.email.lowercased()
-        guard !isDemo else { alert = "Unsubscribing isn't possible in the demo."; return }
+        guard !isDemo else { report("Unsubscribing isn't possible in the demo."); return }
         guard unsubscribing.insert(sender).inserted else { return }
         defer { unsubscribing.remove(sender) }
         do {
@@ -591,8 +647,8 @@ final class AppModel {
                     return
                 }
             }
-            alert = "\(m.from.display) didn't confirm that you're unsubscribed."
-        } catch { alert = "You couldn't be unsubscribed from \(m.from.display): \(error.localizedDescription)" }
+            report("\(m.from.display) didn't confirm that you're unsubscribed.")
+        } catch { report("You couldn't be unsubscribed from \(m.from.display): \(error.localizedDescription)") }
     }
 
     // MARK: Notifications
@@ -644,7 +700,6 @@ final class AppModel {
     func printMessages(_ messages: [MessageRecord]? = nil) async {
         let list = messages ?? selected.flatMap(\.messages)
         guard let window = NSApp.mainWindow, let first = list.first else { return NSSound.beep() }
-        problems["print"] = nil
         do {
             var pages: [(MessageRecord, MIMEPart.Content)] = []
             for m in list { pages.append((m, try await content(of: m))) }
@@ -652,10 +707,7 @@ final class AppModel {
             let loadsRemote = pages.allSatisfy { allowsImages.contains($0.id) || !MessageHTML.hasRemoteContent($1) }
             MailPrinter.print(pages, title: first.subject, loadsRemote: loadsRemote, in: window)
         } catch {
-            // At the bottom of the sidebar, until it's old news.
-            problems["print"] = "Couldn't print: \(error.localizedDescription)"
-            try? await Task.sleep(for: .seconds(20))
-            problems["print"] = nil
+            report("Couldn't print: \(error.localizedDescription)")
         }
     }
 
@@ -678,7 +730,9 @@ final class AppModel {
         var d = ComposeDraft(message: OutgoingMessage(from: a.address), accountID: a.id)
         d.to = to
         d.message.subject = subject
-        d.message.body = body
+        let text = NSMutableAttributedString(attributedString: RichText.plain(body))
+        text.append(RichText.body(signature: signature(a.id)))
+        d.text = text
         return d
     }
 
@@ -706,7 +760,7 @@ final class AppModel {
         d.message.inReplyTo = m.messageID.isEmpty ? nil : m.messageID
         d.message.references = Array((m.references + [m.messageID]).filter { !$0.isEmpty }.suffix(20))
         let quoted = store.text(of: m, limit: 50_000).split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n")
-        d.message.body = "\n\nOn \(m.received.formatted(date: .abbreviated, time: .shortened)), \(m.from.full) wrote:\n\n\(quoted)\n"
+        d.text = RichText.body(signature: signature(a.id), quoted: "\nOn \(m.received.formatted(date: .abbreviated, time: .shortened)), \(m.from.full) wrote:\n\n\(quoted)\n")
         d.replyingTo = m.id
         return d
     }
@@ -719,9 +773,8 @@ final class AppModel {
             d.message.attachments = try await content(of: m).attachments.map {
                 .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded)
             }
-        } catch { alert = "The attachments couldn't be included: \(error.localizedDescription)" }
-        d.message.body = """
-
+        } catch { report("The attachments couldn't be included: \(error.localizedDescription)") }
+        d.text = RichText.body(signature: signature(a.id), quoted: """
 
         Begin forwarded message:
 
@@ -732,11 +785,17 @@ final class AppModel {
 
         \(store.text(of: m, limit: 200_000))
 
-        """
+        """)
         return d
     }
 
     func edit(draft m: MessageRecord) async -> ComposeDraft? {
+        // Already on its way out: taking it back is what's meant, or it would go twice.
+        if let q = outbox.items.first(where: { $0.savedDraft == m.id }) {
+            if let taken = outbox.take(q.id) { return draft(from: taken) }
+            NSSound.beep()   // it's being sent, as the sidebar shows
+            return nil
+        }
         guard let a = accounts.first(where: { $0.id == m.accountID }) else { return nil }
         do {
             _ = try await content(of: m)
@@ -747,50 +806,150 @@ final class AppModel {
             d.cc = m.cc.map(\.full).joined(separator: ", ")
             d.bcc = Address.parseList(part.header("Bcc") ?? "").map(\.full).joined(separator: ", ")
             d.message.subject = m.subject
-            d.message.body = PlainText.extract(part)
+            d.text = c.html.map { RichText.attributed(html: $0) } ?? RichText.plain(PlainText.extract(part))
             d.message.references = m.references
             d.message.inReplyTo = m.references.last
             d.message.attachments = c.attachments.map { .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded) }
             d.savedDraft = m.id
             return d
-        } catch { alert = error.localizedDescription; return nil }
+        } catch { report(error.localizedDescription); return nil }
     }
 
-    private func finished(_ d: ComposeDraft) throws -> (OutgoingMessage, SyncService) {
+    func signature(_ accountID: String) -> String { writing.signatures[accountID] ?? "" }
+
+    private func finished(_ d: ComposeDraft) throws -> OutgoingMessage {
         guard let a = accounts.first(where: { $0.id == d.accountID }) else { throw MailError.missing("Choose an account to send from.") }
-        guard let s = services[a.id] else { throw MailError.missing("Sending isn't possible in the demo.") }
         var m = d.message
         m.from = a.address
         m.to = Address.parseList(d.to); m.cc = Address.parseList(d.cc); m.bcc = Address.parseList(d.bcc)
-        return (m, s)
+        m.body = RichText.plainText(d.text)
+        m.html = RichText.isFormatted(d.text) ? RichText.html(d.text) : nil
+        return m
     }
 
-    func send(_ d: ComposeDraft) async throws {
-        let (m, service) = try finished(d)
-        try await service.send(m, replyingTo: d.replyingTo, replacingDraft: d.savedDraft)
+    private func service(_ accountID: String) throws -> SyncService {
+        if let s = services[accountID] { return s }
+        throw MailError.missing(isDemo ? "Sending and saving aren't possible in the demo." : "Its account has been removed from Expiry.")
+    }
+
+    /// Seconds a message is held back, so sending can be undone.
+    static var undoDelay: Int { UserDefaults.standard.object(forKey: "undoSendDelay") as? Int ?? 10 }
+
+    /// Hands the message to the outbox: for the time given, or for now, held back for a moment.
+    func send(_ d: ComposeDraft, at date: Date? = nil) throws {
+        let delay = Self.undoDelay
+        let q = QueuedMessage(accountID: d.accountID, message: try finished(d), replyingTo: d.replyingTo, savedDraft: d.savedDraft,
+                              sendAt: date ?? Date().addingTimeInterval(Double(delay)), isScheduled: date != nil)
+        try outbox.add(q)
         drafts[d.id] = nil
         unsent.remove(d.id)
-        Task { await sync(d.accountID) }
+        guard date == nil, delay > 0 else { return }
+        let target = NSObject()
+        undoTargets[q.id] = target
+        undoManager?.registerUndo(withTarget: target) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, let d = self.takeBack(q.id) { self.composeRequests.append(d) } }
+        }
+        undoManager?.setActionName("Send")
+    }
+
+    private func forgetUndo(_ id: UUID) {
+        if let t = undoTargets.removeValue(forKey: id) { undoManager?.removeAllActions(withTarget: t) }
+    }
+
+    /// Undoes sending or scheduling. Returns the message to open for editing, or nil if it's too late.
+    func takeBack(_ id: UUID) -> UUID? {
+        guard let q = outbox.take(id) else { NSSound.beep(); return nil }
+        forgetUndo(id)
+        return open(draft(from: q))
+    }
+
+    private func draft(from q: QueuedMessage) -> ComposeDraft {
+        func list(_ a: [Address]) -> String { a.map(\.full).joined(separator: ", ") }
+        var d = ComposeDraft(message: q.message, accountID: q.accountID)
+        d.to = list(q.message.to); d.cc = list(q.message.cc); d.bcc = list(q.message.bcc)
+        d.text = q.message.html.map { RichText.attributed(html: $0) } ?? RichText.plain(q.message.body)
+        d.message.body = ""
+        d.message.html = nil
+        d.replyingTo = q.replyingTo
+        d.savedDraft = q.savedDraft
+        d.needsSaving = true   // it is nowhere else any more
+        return d
+    }
+
+    private func deliver(_ q: QueuedMessage) async throws {
+        try await service(q.accountID).send(q.message, replyingTo: q.replyingTo, replacingDraft: q.savedDraft)
+    }
+
+    private func sendingFailed(_ q: QueuedMessage) {
+        forgetUndo(q.id)
+        // The sidebar shows it, with a button to open the message.
+        guard !isDemo else { return }
+        if NSApp.isActive {
+            if !NSApp.windows.contains(where: { $0.isVisible && $0.identifier?.rawValue.hasPrefix("main") == true }) { openWindow?(id: "main") }
+            return
+        }
+        tell("Message Not Sent", "“\(q.title)” wasn't sent. \(q.problem ?? "")", id: q.id.uuidString)
+    }
+
+    private static let reminder = "outbox-reminder"
+
+    private func tell(_ title: String, _ text: String, id: String, at date: Date? = nil, then: (@Sendable () -> Void)? = nil) {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = text
+        c.sound = .default
+        let trigger = date.map { UNTimeIntervalNotificationTrigger(timeInterval: max(1, $0.timeIntervalSinceNow), repeats: false) }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger)) { _ in then?() }
+    }
+
+    /// The newest text of a message being written, for when the app quits.
+    func remember(_ d: ComposeDraft) { if drafts[d.id] != nil { drafts[d.id] = d } }
+
+    /// The app is quitting. Unfinished messages open again at the next start, without asking anything now.
+    func prepareToQuit() {
+        for d in unsent.compactMap({ drafts[$0] }) {
+            guard let m = try? finished(d) else { continue }
+            var q = QueuedMessage(accountID: d.accountID, message: m, replyingTo: d.replyingTo, savedDraft: d.savedDraft, sendAt: .now, isScheduled: false)
+            q.state = .editing
+            try? outbox.add(q)
+        }
+        guard !isDemo else { return }
+        // Messages only go out while the app is open, so say so when it matters: now, or when the next one is due.
+        let left = outbox.pending.count
+        guard left > 0 || !outbox.scheduled.isEmpty else { return }
+        let isStored = DispatchSemaphore(value: 0)
+        if left > 0 {
+            tell("Message Not Sent Yet", "The mail server couldn't be reached. Open Expiry to try again.", id: Self.reminder) { isStored.signal() }
+        } else if let next = outbox.scheduled.first {
+            tell("Scheduled Message Is Due", "Open Expiry to send “\(next.title)”.", id: Self.reminder, at: next.sendAt) { isStored.signal() }
+        }
+        _ = isStored.wait(timeout: .now() + 1)
+    }
+
+    /// Brings the address suggestions up to date. Asks for access to Contacts the first time.
+    func loadAddressBook() async {
+        let messages = store.allMessages(), own = ownAddresses
+        addressBook = await Task.detached { AddressBook(messages: messages, own: own) }.value
+        guard !isDemo else { return }
+        let contacts = await ContactAddresses.load()
+        if !contacts.isEmpty { addressBook = await Task.detached { AddressBook(messages: messages, contacts: contacts, own: own) }.value }
     }
 
     /// Closing a message that wasn't sent keeps it in Drafts, as Gmail does.
     func keep(_ d: ComposeDraft) async {
         drafts[d.id] = nil
+        notices.removeAll { $0.draft == d.id }
         do {
-            let (m, service) = try finished(d)
-            try await service.saveDraft(m, replacing: d.savedDraft)
+            try await service(d.accountID).saveDraft(try finished(d), replacing: d.savedDraft)
             unsent.remove(d.id)
             await sync(d.accountID)
         } catch {
             var d = d
             d.needsSaving = true
             drafts[d.id] = d
-            alert = "“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)"
-            unsaved.append(d.id)
+            report("“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)", draft: d.id)
         }
     }
-    /// Messages that couldn't be saved. They can be opened again from the alert.
-    var unsaved: [UUID] = []
 
     // MARK: Accounts
 
@@ -813,6 +972,7 @@ final class AppModel {
         Task { await service?.disconnect() }
         Keychain.remove(a.id)
         store.removeAccount(a.id)
+        writing.signatures[a.id] = nil
         problems[a.id] = nil
         if place?.accountID == a.id { place = Place(accountID: nil, view: .inbox) }
         reload()

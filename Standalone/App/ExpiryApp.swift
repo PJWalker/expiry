@@ -20,7 +20,7 @@ struct ExpiryApp: App {
         WindowGroup("New Message", id: "compose", for: UUID.self) { $id in
             ComposeView(id: id).environment(model)
         }
-        .defaultSize(width: 620, height: 500)
+        .defaultSize(width: 640, height: 520)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .restorationBehavior(.disabled)
         .commandsRemoved()
@@ -47,15 +47,22 @@ struct ExpiryApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let n = model.unsent.count
-        guard n > 0 else { return .terminateNow }
-        let a = NSAlert()
-        a.messageText = n == 1 ? "You have an unsent message." : "You have \(n) unsent messages."
-        a.informativeText = "Close its window first to keep it in Drafts. If you quit now, it will be lost."
-        a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Quit Anyway")
-        return a.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+        guard !model.outbox.pending.isEmpty else { return .terminateNow }
+        // Held back for Undo Send. As far as the user knows, these have been sent.
+        let failed = model.outbox.failed.count
+        let sending = Task { await model.outbox.flush() }
+        Task {
+            for _ in 0..<100 where !model.outbox.pending.isEmpty && model.outbox.pending.allSatisfy({ $0.delay == nil }) {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            sending.cancel()
+            // A message the server refused needs the user, so the app stays open and shows it.
+            sender.reply(toApplicationShouldTerminate: model.outbox.failed.count == failed)
+        }
+        return .terminateLater
     }
+
+    func applicationWillTerminate(_ notification: Notification) { model.prepareToQuit() }
 }
 
 extension FocusedValues {
@@ -97,6 +104,7 @@ struct MailCommands: Commands {
         CommandGroup(replacing: .printItem) {
             Button("Print…") { onSelection { Task { await model.printMessages() } } }.keyboardShortcut("p")
         }
+        TextFormattingCommands()   // Format menu: bold, italic, fonts, alignment
         ToolbarCommands()   // Customize Toolbar…
         CommandGroup(after: .toolbar) {
             ArrangeMenu(model: model)
@@ -117,6 +125,10 @@ struct MailCommands: Commands {
             Button("Reply") { onSelection { compose(model.reply(all: false)) } }.keyboardShortcut("r")
             Button("Reply All") { onSelection { compose(model.reply(all: true)) } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Forward") { onSelection { Task { compose(await model.forward()) } } }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Undo Send") {
+                if let m = model.outbox.pending.last, let id = model.takeBack(m.id) { openWindow(id: "compose", value: id) }
+            }
+            .disabled(model.outbox.pending.isEmpty)
             Divider()
             Button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread") { onSelection { model.toggleRead() } }
                 .keyboardShortcut("u", modifiers: [.command, .shift])

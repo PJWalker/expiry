@@ -46,6 +46,11 @@ struct MainView: View {
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .focusedSceneValue(\.isMailWindow, true)
         .onOpenURL(perform: compose)
+        .onChange(of: model.composeRequest) {
+            guard let id = model.composeRequest else { return }
+            model.composeRequest = nil
+            openWindow(id: "compose", value: id)
+        }
         .sheet(isPresented: $showsAddAccount) { AddAccountView() }
         .sheet(item: $model.datePrompt) { DatePromptView(prompt: $0) }
         .alert("Something went wrong", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
@@ -103,6 +108,7 @@ struct SidebarView: View {
                                 }
                                 .id(p)
                             }
+                            if g.id == "favorites" { ScheduledRow() }
                         }
                     }
                 }
@@ -201,6 +207,7 @@ struct ActivityView: View {
                     Text(p).lineLimit(3).help(p)
                 }
             }
+            OutboxActivity()
             ForEach(activities, id: \.self) { a in
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini).frame(width: 14)
@@ -221,7 +228,8 @@ struct ActivityView: View {
         }
     }
 
-    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && activities.isEmpty }
+    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && activities.isEmpty
+        && model.outbox.pending.isEmpty && model.outbox.failed.isEmpty }
 
     private var running: [String] {
         (model.syncing.isEmpty ? [] : ["Checking for mail…"]) + (model.isAssessing ? ["Assessing new mail…"] : [])

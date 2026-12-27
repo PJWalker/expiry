@@ -21,7 +21,7 @@ struct ExpiryApp: App {
         WindowGroup("New Message", id: "compose", for: UUID.self) { $id in
             ComposeView(id: id).environment(model)
         }
-        .defaultSize(width: 620, height: 500)
+        .defaultSize(width: 640, height: 520)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .restorationBehavior(.disabled)
         .commandsRemoved()
@@ -44,14 +44,49 @@ struct ExpiryApp: App {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard mayLoseUnsent(), mayLeaveScheduled() else { return .terminateCancel }
+        guard !model.outbox.pending.isEmpty else { return .terminateNow }
+        // Held back for Undo Send. As far as the user knows, these have been sent.
+        let failed = model.outbox.failed.count
+        let sending = Task { await model.outbox.flush() }
+        Task {
+            for _ in 0..<100 where !model.outbox.pending.isEmpty && model.outbox.pending.allSatisfy({ $0.delay == nil }) {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            sending.cancel()
+            let isSent = model.outbox.failed.count == failed
+            sender.reply(toApplicationShouldTerminate: isSent && mayLeavePending())
+        }
+        return .terminateLater
+    }
+
+    private func mayLeavePending() -> Bool {
+        let n = model.outbox.pending.count
+        guard n > 0 else { return true }
+        return ask(n == 1 ? "A message hasn't been sent yet." : "\(n) messages haven't been sent yet.",
+                   "The mail server can't be reached or hasn't answered. Expiry tries again when you next open it.", "Quit")
+    }
+
+    private func mayLeaveScheduled() -> Bool {
+        guard let next = model.outbox.scheduled.first else { return true }
+        let n = model.outbox.scheduled.count
+        return ask(n == 1 ? "A message is scheduled for \(Dates.full(next.sendAt))." : "\(n) messages are scheduled, the first for \(Dates.full(next.sendAt)).",
+                   "Expiry can only send while it's open. If you quit, anything overdue goes out when you next open it.", "Quit")
+    }
+
+    private func mayLoseUnsent() -> Bool {
         let n = model.unsent.count
-        guard n > 0 else { return .terminateNow }
+        return n == 0 || ask(n == 1 ? "You have an unsent message." : "You have \(n) unsent messages.",
+                             "Close its window first to keep it in Drafts. If you quit now, it will be lost.", "Quit Anyway")
+    }
+
+    private func ask(_ title: String, _ text: String, _ quit: String) -> Bool {
         let a = NSAlert()
-        a.messageText = n == 1 ? "You have an unsent message." : "You have \(n) unsent messages."
-        a.informativeText = "Close its window first to keep it in Drafts. If you quit now, it will be lost."
+        a.messageText = title
+        a.informativeText = text
         a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Quit Anyway")
-        return a.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+        a.addButton(withTitle: quit)
+        return a.runModal() != .alertFirstButtonReturn
     }
 }
 
@@ -87,6 +122,7 @@ struct MailCommands: Commands {
             Button("Search Mail") { if isInFront { model.searchRequests += 1 } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
         }
+        TextFormattingCommands()   // Format menu: bold, italic, fonts, alignment
         ToolbarCommands()   // Customize Toolbar…
         CommandGroup(after: .toolbar) {
             ArrangeMenu(model: model)
@@ -107,6 +143,10 @@ struct MailCommands: Commands {
             Button("Reply") { onSelection { compose(model.reply(all: false)) } }.keyboardShortcut("r")
             Button("Reply All") { onSelection { compose(model.reply(all: true)) } }.keyboardShortcut("r", modifiers: [.command, .shift])
             Button("Forward") { onSelection { Task { compose(await model.forward()) } } }.keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Undo Send") {
+                if let m = model.outbox.pending.last, let id = model.takeBack(m.id) { openWindow(id: "compose", value: id) }
+            }
+            .disabled(model.outbox.pending.isEmpty)
             Divider()
             Button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread") { onSelection { model.toggleRead() } }
                 .keyboardShortcut("u", modifiers: [.command, .shift])

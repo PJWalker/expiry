@@ -13,6 +13,8 @@ public enum MailError: LocalizedError, Equatable {
     case server(String)
     case protocolError(String)
     case missing(String)
+    /// The connection broke after the whole message went out, so it may have been sent.
+    case unconfirmed
 
     public var errorDescription: String? {
         switch self {
@@ -22,6 +24,7 @@ public enum MailError: LocalizedError, Equatable {
         case .server(let s): "The server refused: \(s)"
         case .protocolError(let s): "Unexpected server response: \(s)"
         case .missing(let s): s
+        case .unconfirmed: "The connection was lost before the server confirmed it. It may have been sent: look in Sent before sending it again."
         }
     }
 }

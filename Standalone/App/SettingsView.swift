@@ -5,6 +5,7 @@ struct SettingsView: View {
     var body: some View {
         TabView {
             Tab("Accounts", systemImage: "at") { AccountsPane() }
+            Tab("Writing", systemImage: "square.and.pencil") { WritingPane() }
             Tab("Expiry", systemImage: "hourglass") { ExpiryPane() }
             Tab("Senders", systemImage: "person.2") { SendersPane() }
             Tab("Rules", systemImage: "line.3.horizontal.decrease.circle") { RulesPane() }

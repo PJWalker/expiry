@@ -57,6 +57,7 @@ public final class MailStore: @unchecked Sendable {
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, json BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS ops(id INTEGER PRIMARY KEY AUTOINCREMENT, json BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS kv(id TEXT PRIMARY KEY, json BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS outbox(id TEXT PRIMARY KEY, json BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS log(id INTEGER PRIMARY KEY AUTOINCREMENT, json BLOB NOT NULL);
         """)
         _accounts = db.value("accounts") ?? []
@@ -82,6 +83,19 @@ public final class MailStore: @unchecked Sendable {
         get { sync { _rules } }
         set { sync { _rules = newValue; db.set("rules", newValue) }; changed() }
     }
+
+    /// Signatures and templates.
+    public var writing: WritingSettings {
+        get { sync { db.value("writing") ?? WritingSettings() } }
+        set { sync { db.set("writing", newValue) } }
+    }
+
+    // MARK: Messages waiting to be sent. `Outbox` decides when they go.
+
+    func outbox() -> [QueuedMessage] { sync { db.rows("outbox", as: QueuedMessage.self).map(\.1) } }
+    /// Returns false if it couldn't be stored, e.g. because the disk is full.
+    func saveToOutbox(_ m: QueuedMessage) -> Bool { sync { db.put("outbox", id: m.id.uuidString, m) } }
+    func removeFromOutbox(_ id: UUID) { sync { db.delete("outbox", id: id.uuidString) } }
 
     public func saveAccount(_ a: Account) {
         sync {
@@ -592,13 +606,15 @@ private final class Database {
         _ = d.withUnsafeBytes { sqlite3_bind_blob(s, i, $0.baseAddress, Int32($0.count), Self.transient) }
     }
 
-    func put<T: Encodable>(_ table: String, id: String, _ value: T) {
-        guard let json = try? encoder.encode(value) else { return }
+    @discardableResult
+    func put<T: Encodable>(_ table: String, id: String, _ value: T) -> Bool {
+        guard let json = try? encoder.encode(value) else { return false }
         let s = prepared("INSERT OR REPLACE INTO \(table)(id, json) VALUES(?, ?)")
         sqlite3_bind_text(s, 1, id, -1, Self.transient)
         bind(s, 2, json)
-        sqlite3_step(s)
+        let result = sqlite3_step(s)
         sqlite3_reset(s)
+        return result == SQLITE_DONE
     }
 
     func append<T: Encodable>(_ table: String, _ value: T) -> Int64 {

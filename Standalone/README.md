@@ -53,7 +53,7 @@ Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add se
 Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
-⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
 The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
 
@@ -65,8 +65,17 @@ The Dock icon shows how many unread messages are in the Inboxes of all accounts.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.
 
+## Writing
+- **Undo send**: a message is held back for 10 seconds. Choose Undo at the bottom of the sidebar, press ⌘Z in the main window, or use the Message menu. Settings > Writing changes the time or turns it off.
+- **Send later**: the clock in the message's toolbar. Scheduled messages are listed under Scheduled in the sidebar, where you can edit them or send them at once. They go out only while the app is open; overdue ones go when you next open it.
+- Without a connection, a message waits and is tried again. If the connection breaks at the very moment of sending, the app can't know whether it went out, so it asks you instead of risking a duplicate.
+- **Address suggestions** come from people you've written to, people who wrote to you, and Contacts if you allow access. Press Return for the first one.
+- **Formatting**: bold, italic, underline, strikethrough, lists and links above the text; fonts, colours and alignment in the Format menu. Pasted text keeps its formatting but not its fonts and colours. A message without formatting is sent as plain text only.
+- **Signatures**, one for each account, and **templates**: Settings > Writing. Choosing another account in From changes the signature. The page icon in a message's toolbar inserts a template, or saves the message as one.
+
 ## Not there yet
-- Writing is plain text only. No signatures, no undo send.
+- Pictures can't be placed inside the text: pasted or dropped ones become attachments. Quoted and forwarded messages lose their formatting.
+- Scheduled messages, signatures and templates are only on this Mac.
 - Due dates and expiry decisions stay on this Mac. They don't sync.
 - The first download covers 90 days, plus everything flagged or still in the Inbox (up to 2,000). "Load Older Mail" goes back further, and pressing Return in the search field searches the server.
 
@@ -75,7 +84,7 @@ Remote images are blocked until you ask for them, and scripts in messages never 
 brew install xcodegen
 cd Standalone && xcodegen && open Expiry.xcodeproj
 ```
-Run with `--demo` to see it with made-up mail and no account. Needs macOS 26, and Apple Intelligence for the on-device model. Without it, only your rules and the built-in ones make mail expire.
+Run with `--demo` to see it with made-up mail and no account, and `--compose` as well to start with a reply. Needs macOS 26, and Apple Intelligence for the on-device model. Without it, only your rules and the built-in ones make mail expire.
 
 Tests: `swift test --package-path Standalone/MailCore`. The workflow also runs them against a real IMAP server (Dovecot).
 

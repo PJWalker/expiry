@@ -442,6 +442,8 @@ public struct OutgoingMessage: Codable, Hashable, Sendable {
     public var bcc: [Address] = []
     public var subject = ""
     public var body = ""
+    /// The formatted version, as `RichText` writes it. Nil if there is no formatting: the message is then plain text only.
+    public var html: String?
     public var attachments: [Attachment] = []
     public var inReplyTo: String?
     public var references: [String] = []
@@ -483,7 +485,17 @@ public struct OutgoingMessage: Codable, Hashable, Sendable {
         h += "MIME-Version: 1.0\r\n"
 
         let text = body.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n") + "\r\n"
-        let textPart = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + Self.wrap(Data(text.utf8))
+        func part(_ type: String, _ s: String) -> String {
+            "Content-Type: \(type); charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + Self.wrap(Data(s.utf8))
+        }
+        var textPart = part("text/plain", text)
+        if let html {
+            // The richest version goes last. The boundary mustn't start like the outer one.
+            let inner = "alt-\(boundary)"
+            let page = "<!doctype html>\r\n<html><head><meta charset=\"utf-8\"></head><body style=\"font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:13px\">\(html)</body></html>\r\n"
+            textPart = "Content-Type: multipart/alternative; boundary=\"\(inner)\"\r\n\r\n--\(inner)\r\n" + textPart
+                + "--\(inner)\r\n" + part("text/html", page) + "--\(inner)--\r\n"
+        }
         guard !attachments.isEmpty else { return Data((h + textPart).utf8) }
 
         h += "Content-Type: multipart/mixed; boundary=\"\(boundary)\"\r\n\r\n"

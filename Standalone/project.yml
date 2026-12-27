@@ -29,6 +29,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSContactsUsageDescription: Expiry suggests people in your contacts when you address a message. Your contacts stay on this Mac.
         CFBundleURLTypes:
           - CFBundleURLName: Email address
             CFBundleTypeRole: Editor
@@ -38,6 +39,7 @@ targets:
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
+        com.apple.security.personal-information.addressbook: true
         com.apple.security.files.user-selected.read-write: true
     dependencies:
       - package: MailCore

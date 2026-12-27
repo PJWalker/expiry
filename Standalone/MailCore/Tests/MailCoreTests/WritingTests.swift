@@ -122,7 +122,8 @@ final class RichTextTests: XCTestCase {
         v.insertNewline(nil)
         v.insertText("b", replacementRange: v.selectedRange())
         XCTAssertEqual(html(v), "<ol><li>a</li><li>b</li></ol>")
-        XCTAssertEqual(RichText.plainText(v.textStorage!), "1. a\n2. b")
+        // AppKit itself ends the list with a line break.
+        XCTAssertEqual(RichText.plainText(v.textStorage!).trimmingCharacters(in: .newlines), "1. a\n2. b")
     }
 
     func testLinks() {

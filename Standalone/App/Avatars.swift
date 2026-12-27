@@ -378,7 +378,7 @@ enum DockBadge {
                     AvatarFace(sender: face.sender, picture: face.picture, size: 50)
                         .padding(2.5).background(.white, in: .circle)
                         .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                        .offset(x: -CGFloat(i) * 27)
+                        .offset(x: -2 - CGFloat(i) * 27, y: 2)   // room for the shadow
                 }
             }
             .frame(width: 128, height: 128)

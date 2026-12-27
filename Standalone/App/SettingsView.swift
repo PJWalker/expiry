@@ -24,6 +24,7 @@ private struct AccountsPane: View {
         Form {
             ForEach(model.accounts) { a in
                 LabeledContent {
+                    if a.usesMicrosoft { Button("Sign In Again…") { Task { await model.signInAgain(a) } } }
                     Button("Remove…") { removing = a }
                 } label: {
                     Text(a.label)
@@ -62,8 +63,15 @@ struct AddAccountView: View {
             Section("Add an Account") {
                 Picker("Type", selection: $provider) { ForEach(Provider.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 TextField("Your name", text: $name)
-                TextField("Email address", text: $email)
-                SecureField(provider == .other ? "Password" : "App password", text: $password)
+                TextField("Email address", text: $email, prompt: provider == .microsoft ? Text("Optional") : nil)
+                if provider == .microsoft {
+                    Text(MicrosoftSignIn.clientID == nil
+                         ? "This copy of Expiry isn't registered with Microsoft yet. The README explains how."
+                         : "You sign in on Microsoft's own page. A work or school account may need an administrator's approval.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    SecureField(provider == .other ? "Password" : "App password", text: $password)
+                }
                 if let help = provider.passwordHelp {
                     LabeledContent("\(provider.rawValue) needs an app password, not your normal one.") {
                         Link("Create One…", destination: help)
@@ -100,16 +108,26 @@ struct AddAccountView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button(isChecking ? "Checking…" : "Sign In") { Task { await add() } }
-                    .disabled(isChecking || !Address(email: email).isValid || password.isEmpty)
+                Button(isChecking ? "Checking…" : provider == .microsoft ? "Sign In…" : "Sign In") { Task { await add() } }
+                    .disabled(isChecking || !canSignIn)
             }
         }
+    }
+
+    private var canSignIn: Bool {
+        // Microsoft's page asks for the address if it's left out here.
+        if provider == .microsoft { return MicrosoftSignIn.clientID != nil && (email.isEmpty || Address(email: email).isValid) }
+        return Address(email: email).isValid && !password.isEmpty
     }
 
     private func add() async {
         isChecking = true
         problem = nil
         defer { isChecking = false }
+        if provider == .microsoft {
+            do { if try await model.addMicrosoft(name: name, email: email) { dismiss() } } catch { problem = error.localizedDescription }
+            return
+        }
         var (imap, smtp) = provider.servers(for: email)
         if provider == .other {
             imap = .init(host: imapHost, port: imapPort, security: .tls)

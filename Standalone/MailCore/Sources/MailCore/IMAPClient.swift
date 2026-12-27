@@ -86,14 +86,17 @@ public final class IMAPClient: @unchecked Sendable {
         }
     }
 
-    public func login(user: String, password: String) async throws {
+    public func login(user: String, _ credential: Credential) async throws {
         try await locked {
             do {
                 self.capabilities.remove("X-GM-EXT-1")
-                if self.capabilities.contains("AUTH=PLAIN") {
+                switch credential {
+                case .token(let token):
+                    _ = try await self.run([.text("AUTHENTICATE XOAUTH2")], continuation: Credential.xoauth2(user: user, token: token))
+                case .password(let password) where self.capabilities.contains("AUTH=PLAIN"):
                     let token = Data("\0\(user)\0\(password)".utf8).base64EncodedString()
                     _ = try await self.run([.text("AUTHENTICATE PLAIN")], continuation: token)
-                } else {
+                case .password(let password):
                     _ = try await self.run([.text("LOGIN "), .literal(Data(user.utf8)), .text(" "), .literal(Data(password.utf8))])
                 }
             } catch MailError.server(let text) {
@@ -102,6 +105,8 @@ public final class IMAPClient: @unchecked Sendable {
             try await self.loadCapabilities()   // may change after sign-in
         }
     }
+
+    public func login(user: String, password: String) async throws { try await login(user: user, .password(password)) }
 
     public func logout() async {
         try? await locked { _ = try await self.run([.text("LOGOUT")]) }

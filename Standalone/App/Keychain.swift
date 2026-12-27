@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Account passwords. They are stored only in the user's Keychain.
+/// Account passwords, and the refresh tokens that Microsoft accounts have instead. They are stored only in the user's Keychain.
 enum Keychain {
     private static func query(_ account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,

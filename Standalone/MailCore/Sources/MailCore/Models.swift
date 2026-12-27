@@ -9,25 +9,35 @@ public struct Account: Codable, Identifiable, Hashable, Sendable {
             self.host = host; self.port = port; self.security = security
         }
     }
+    public enum SignIn: String, Codable, Sendable { case password, microsoft }
+
     public var id = UUID().uuidString
     public var label: String
     public var address: Address
     public var username: String
     public var imap: Server
     public var smtp: Server
+    /// Nil in accounts saved before there was a choice, which all use a password.
+    public var signIn: SignIn?
     /// Mail that arrived before this is only assessed when the user asks for it.
     public var addedAt = Date()
 
-    public init(label: String, address: Address, username: String, imap: Server, smtp: Server) {
-        self.label = label; self.address = address; self.username = username; self.imap = imap; self.smtp = smtp
+    public init(label: String, address: Address, username: String, imap: Server, smtp: Server, signIn: SignIn = .password) {
+        self.label = label; self.address = address; self.username = username; self.imap = imap; self.smtp = smtp; self.signIn = signIn
     }
+
+    public var usesMicrosoft: Bool { signIn == .microsoft }
 }
 
 public enum Provider: String, CaseIterable, Sendable {
-    case gmail = "Gmail", iCloud = "iCloud", fastmail = "Fastmail", yahoo = "Yahoo", other = "Other IMAP"
+    case gmail = "Gmail", iCloud = "iCloud", fastmail = "Fastmail", yahoo = "Yahoo", microsoft = "Outlook.com or Microsoft 365", other = "Other IMAP"
 
     public static func guess(email: String) -> Provider {
-        switch email.split(separator: "@").last?.lowercased() {
+        let domain = email.split(separator: "@").last?.lowercased() ?? ""
+        // Outlook.com has addresses in many countries, such as hotmail.co.uk and live.nl.
+        if email.contains("@"), let first = domain.split(separator: ".").first, domain.contains("."),
+           ["outlook", "hotmail", "live", "msn", "windowslive"].contains(first) { return .microsoft }
+        return switch domain {
         case "gmail.com", "googlemail.com": .gmail
         case "icloud.com", "me.com", "mac.com": .iCloud
         case "fastmail.com", "fastmail.fm": .fastmail
@@ -46,6 +56,8 @@ public enum Provider: String, CaseIterable, Sendable {
         case .iCloud: pair("imap.mail.me.com", "smtp.mail.me.com", 587)
         case .fastmail: pair("imap.fastmail.com", "smtp.fastmail.com")
         case .yahoo: pair("imap.mail.yahoo.com", "smtp.mail.yahoo.com")
+        // For work accounts. Outlook.com's SMTP server is set once Microsoft says which kind it is.
+        case .microsoft: pair("outlook.office365.com", "smtp.office365.com", 587)
         case .other: pair("imap.\(domain)", "smtp.\(domain)")
         }
     }
@@ -57,7 +69,7 @@ public enum Provider: String, CaseIterable, Sendable {
         case .iCloud: URL(string: "https://account.apple.com/account/manage")
         case .fastmail: URL(string: "https://app.fastmail.com/settings/security/integrations")
         case .yahoo: URL(string: "https://login.yahoo.com/account/security")
-        case .other: nil
+        case .microsoft, .other: nil
         }
     }
 }

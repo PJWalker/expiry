@@ -134,7 +134,11 @@ final class AppModel {
 
     private func startSync(_ a: Account) {
         guard !isDemo, loops[a.id] == nil else { return }
-        let service = SyncService(account: a, store: store, password: { try Keychain.password(for: a.id) })
+        let service: SyncService
+        do { service = SyncService(account: a, store: store, credential: try credential(for: a)) } catch {
+            problems[a.id] = error.localizedDescription
+            return
+        }
         services[a.id] = service
         loops[a.id] = [
             // Regular checks…
@@ -754,23 +758,62 @@ final class AppModel {
 
     // MARK: Accounts
 
+    private func credential(for a: Account) throws -> SyncService.MakeCredential {
+        guard a.usesMicrosoft else { return { _, _ in .password(try Keychain.password(for: a.id)) } }
+        let tokens = try MicrosoftSignIn.tokens(for: a)
+        return { resource, refused in .token(try await tokens.access(resource, replacing: refused)) }
+    }
+
+    /// Returns false if the user closed Microsoft's page.
+    func addMicrosoft(name: String, email: String) async throws -> Bool {
+        guard let (token, who) = try await MicrosoftSignIn().signIn(email: email) else { return false }
+        var (imap, smtp) = Provider.microsoft.servers(for: who.email)
+        if who.isPersonal { smtp.host = "smtp-mail.outlook.com" }
+        let label = who.isPersonal ? "Outlook.com" : "Microsoft 365"
+        try await add(Account(label: label, address: Address(name: name.isEmpty ? who.name : name, email: who.email), username: who.username,
+                              imap: imap, smtp: smtp, signIn: .microsoft), password: token)
+        return true
+    }
+
+    /// Microsoft ends a sign-in after a password change, or when an administrator says so.
+    func signInAgain(_ a: Account) async {
+        do {
+            guard let (token, who) = try await MicrosoftSignIn().signIn(email: a.username) else { return }
+            guard who.username.lowercased() == a.username.lowercased() else {
+                throw MailError.missing("You signed in as \(who.username), but this account is \(a.username).")
+            }
+            try Keychain.set(token, for: a.id)
+            stopSync(a.id)
+            problems[a.id] = nil
+            startSync(a)
+        } catch { problems[a.id] = error.localizedDescription }
+    }
+
+    private func stopSync(_ id: String) {
+        loops.removeValue(forKey: id)?.forEach { $0.cancel() }
+        let service = services.removeValue(forKey: id)
+        Task { await service?.disconnect() }
+    }
+
+    /// `password` is the refresh token for a Microsoft account.
     func add(_ a: Account, password: String) async throws {
         guard !accounts.contains(where: { $0.username.lowercased() == a.username.lowercased() && $0.imap.host == a.imap.host }) else {
             throw MailError.missing("This account has already been added.")
         }
         var a = a
         if accounts.contains(where: { $0.label == a.label }) { a.label = a.address.email }
-        try await SyncService.verify(a, password: password)
-        try Keychain.set(password, for: a.id)
+        try Keychain.set(password, for: a.id)   // first, because checking a Microsoft account can replace its token
+        do { try await SyncService.verify(a, credential: try credential(for: a)) } catch {
+            Keychain.remove(a.id)
+            throw error
+        }
         store.saveAccount(a)
         reload()
         startSync(a)
     }
 
     func remove(_ a: Account) {
-        loops.removeValue(forKey: a.id)?.forEach { $0.cancel() }
-        let service = services.removeValue(forKey: a.id)
-        Task { await service?.disconnect() }
+        stopSync(a.id)
         Keychain.remove(a.id)
         store.removeAccount(a.id)
         problems[a.id] = nil

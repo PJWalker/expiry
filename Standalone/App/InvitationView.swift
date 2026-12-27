@@ -7,6 +7,7 @@ struct InvitationView: View {
     let invitation: Invitation
     let message: MessageRecord
     @State private var sending: Invitation.Response?
+    @State private var problem: String?
 
     var body: some View {
         let i = invitation
@@ -30,6 +31,7 @@ struct InvitationView: View {
                     if sending != nil { ProgressView().controlSize(.small) }
                 }
                 .padding(.top, 3)
+                if let problem { Label(problem, systemImage: "exclamationmark.triangle").font(.system(size: 11)).foregroundStyle(.secondary) }
             }
         }
         .textSelection(.enabled)
@@ -66,16 +68,18 @@ struct InvitationView: View {
 
     private func answer(_ r: Invitation.Response) {
         sending = r
+        problem = nil
         Task {
-            await model.respond(to: invitation, r, in: message)
+            do { try await model.respond(to: invitation, r, in: message) } catch { problem = "Your answer wasn't sent: \(error.localizedDescription)" }
             sending = nil
         }
     }
 
     private func open() {
+        problem = nil
         do {
             NSWorkspace.shared.open(try AttachmentFiles.url(invitation.source, named: "Event.ics", "event", of: message.id))
-        } catch { model.alert = error.localizedDescription }
+        } catch { problem = error.localizedDescription }
     }
 }
 

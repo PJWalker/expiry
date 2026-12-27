@@ -635,24 +635,28 @@ final class AppModel {
         return await Task.detached { MIMEPart.parse(data).content }.value
     }
 
-    func respond(to invitation: Invitation, _ response: Invitation.Response, in m: MessageRecord) async {
-        do {
-            guard let service = services[m.accountID] else { throw MailError.missing("Sending isn't possible in the demo.") }
-            try await service.respond(to: invitation, response, in: m.id)
-        } catch { alert = "Your answer wasn't sent: \(error.localizedDescription)" }
+    func respond(to invitation: Invitation, _ response: Invitation.Response, in m: MessageRecord) async throws {
+        guard let service = services[m.accountID] else { throw MailError.missing("Sending isn't possible in the demo.") }
+        try await service.respond(to: invitation, response, in: m.id)
     }
 
     /// Prints the given messages, or everything that's selected.
     func printMessages(_ messages: [MessageRecord]? = nil) async {
         let list = messages ?? selected.flatMap(\.messages)
         guard let window = NSApp.mainWindow, let first = list.first else { return NSSound.beep() }
+        problems["print"] = nil
         do {
             var pages: [(MessageRecord, MIMEPart.Content)] = []
             for m in list { pages.append((m, try await content(of: m))) }
             // Printing mustn't tell a sender what the screen kept from them.
             let loadsRemote = pages.allSatisfy { allowsImages.contains($0.id) || !MessageHTML.hasRemoteContent($1) }
             MailPrinter.print(pages, title: first.subject, loadsRemote: loadsRemote, in: window)
-        } catch { alert = error.localizedDescription }
+        } catch {
+            // At the bottom of the sidebar, until it's old news.
+            problems["print"] = "Couldn't print: \(error.localizedDescription)"
+            try? await Task.sleep(for: .seconds(20))
+            problems["print"] = nil
+        }
     }
 
     /// A new message makes the summary out of date.

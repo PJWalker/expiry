@@ -44,6 +44,7 @@ targets:
         com.apple.security.print: true
         com.apple.security.personal-information.addressbook: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.security.files.downloads.read-write: true
     dependencies:
       - package: MailCore
       - sdk: FoundationModels.framework

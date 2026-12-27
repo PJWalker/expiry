@@ -101,7 +101,7 @@ Type words, or filters as in Gmail. The magnifying glass lists the common ones. 
 Results on this Mac show as you type. They look at subjects, people and the start of the text; press Return to have the server search whole messages. On Gmail, `filename:`, `larger:`, `smaller:`, `list:` and `category:` work too, after Return. Other servers can't search for attachments exactly, so `has:attachment` may include a few messages without one there.
 
 ## Reading
-- **Attachments**: click one for Quick Look. Right-click to open or save it, or to save them all.
+- **Attachments**: click one for Quick Look. Right-click to open it, or to save it or all of them to Downloads.
 - **Invitations** show the event, with Accept, Maybe and Decline. Your answer is mailed to the organizer. It isn't added to a calendar: use Open in Calendar for that.
 - **Find in messages** covers every message in the pane, and opens the closed ones.
 - **Summarize**, under the subject of a conversation with several messages, uses Apple's on-device model. Nothing is sent anywhere. For a very long conversation it reads mostly the newest messages.

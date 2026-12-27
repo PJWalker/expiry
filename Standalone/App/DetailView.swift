@@ -95,11 +95,7 @@ struct MailToolbar: CustomizableToolbarContent {
 
     private func item(_ id: String, _ placement: ToolbarItemPlacement = .primaryAction, shows: Bool = true,
                       @ViewBuilder _ content: () -> some View) -> some CustomizableToolbarContent {
-        ToolbarItem(id: id, placement: placement, showsByDefault: shows) {
-            // Mail is blurred only behind what can be seen.
-            content().background { if id != "listSpace" { WindowSpan(items: model.toolbarItems) } }
-        }
-        .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(id: id, placement: placement, showsByDefault: shows, content: content).sharedBackgroundVisibility(.hidden)
     }
 
     private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -145,16 +141,15 @@ private struct WindowPosition: NSViewRepresentable {
     let changed: (CGFloat) -> Void
 
     final class Probe: NSView {
-        /// Nil once it has left the toolbar.
-        var changed: (ClosedRange<CGFloat>?) -> Void = { _ in }
-        private var last: ClosedRange<CGFloat>?
+        var changed: (CGFloat) -> Void = { _ in }
+        private var last: CGFloat?
         private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
-            guard let window else { return report(nil) }
+            guard let window else { return }
             // Moving the toolbar item moves a view around this one. A window update only follows an event.
             var watched: [(Notification.Name, AnyObject)] = [(NSWindow.didUpdateNotification, window)]
             var parent = superview
@@ -171,33 +166,15 @@ private struct WindowPosition: NSViewRepresentable {
             // To draw the customisation sheet, macOS puts copies of the items into hidden windows of its own. They share
             // this item's state, so where they are must not count. In full screen the real toolbar has its own window too.
             guard let window, window.toolbar != nil || window.className.contains("FullScreen") else { return }
-            // An item that doesn't fit any more goes into the toolbar's overflow menu.
-            guard !isHiddenOrHasHiddenAncestor else { return report(nil) }
-            let r = convert(bounds, to: nil)
-            if let last, abs(last.lowerBound - r.minX) < 0.5, abs(last.upperBound - r.maxX) < 0.5 { return }
-            report(r.minX...r.maxX)
-        }
-
-        private func report(_ range: ClosedRange<CGFloat>?) {
-            guard range != last else { return }
-            last = range
-            DispatchQueue.main.async { [changed] in changed(range) }   // not in the middle of a layout
+            let x = convert(bounds, to: nil).minX
+            if let last, abs(last - x) < 0.5 { return }
+            last = x
+            DispatchQueue.main.async { [changed] in changed(x) }   // not in the middle of a layout
         }
     }
 
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ v: Probe, context: Context) { v.changed = { [changed] in if let r = $0 { changed(r.lowerBound) } } }
-}
-
-/// Notes how much of the toolbar the item in front of it takes.
-private struct WindowSpan: NSViewRepresentable {
-    let items: ToolbarItems
-
-    func makeNSView(context: Context) -> WindowPosition.Probe { WindowPosition.Probe() }
-    func updateNSView(_ v: WindowPosition.Probe, context: Context) {
-        let id = ObjectIdentifier(v)
-        v.changed = { [items] in items.frames[id] = $0 }
-    }
+    func updateNSView(_ v: Probe, context: Context) { v.changed = changed }
 }
 
 struct ConversationView: View {

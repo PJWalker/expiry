@@ -85,6 +85,10 @@ final class AppModel {
     /// Where the message list is in the window. The search field lines up with it.
     var listColumn = CGRect.zero
     var prompt: Prompt?
+    let finder = MessageFinder()
+    /// Messages whose remote images the user asked for.
+    var allowsImages: Set<String> = []
+    private var summaries: [String: GeneratedSummary] = [:]
     var place: Place? = Place(accountID: nil, view: .inbox) { didSet { if place != oldValue { selection = []; serverSearch = ""; reload() } } }
     /// Ids of conversations, and of groups selected by their heading.
     var selection: Set<String> = [] { didSet { if selection != oldValue { selectionChanged() } } }
@@ -287,7 +291,7 @@ final class AppModel {
         if let place {
             let words = search.trimmingCharacters(in: .whitespaces)
             // As in Gmail, a search covers all mail, not just what's on screen.
-            let view: MailView = words.isEmpty || place.view == .trash || place.view == .junk ? place.view : .all
+            let view: MailView = SearchQuery(words).isEmpty || place.view == .trash || place.view == .junk ? place.view : .all
             var list = Conversation.group(all, in: view, accountID: place.accountID, matching: words,
                                           including: words == serverSearch ? serverFound : [])
             if !showsConversations {
@@ -654,6 +658,38 @@ final class AppModel {
         else if let service = services[m.accountID] { data = try await service.loadBody(m.id) }
         else { throw MailError.missing("This message hasn't been downloaded.") }
         return await Task.detached { MIMEPart.parse(data).content }.value
+    }
+
+    func respond(to invitation: Invitation, _ response: Invitation.Response, in m: MessageRecord) async throws {
+        guard let service = services[m.accountID] else { throw MailError.missing("Sending isn't possible in the demo.") }
+        try await service.respond(to: invitation, response, in: m.id)
+    }
+
+    /// Prints the given messages, or everything that's selected.
+    func printMessages(_ messages: [MessageRecord]? = nil) async {
+        let list = messages ?? selected.flatMap(\.messages)
+        guard let window = NSApp.mainWindow, let first = list.first else { return NSSound.beep() }
+        do {
+            var pages: [(MessageRecord, MIMEPart.Content)] = []
+            for m in list { pages.append((m, try await content(of: m))) }
+            // Printing mustn't tell a sender what the screen kept from them.
+            let loadsRemote = pages.allSatisfy { allowsImages.contains($0.id) || !MessageHTML.hasRemoteContent($1) }
+            MailPrinter.print(pages, title: first.subject, loadsRemote: loadsRemote, in: window)
+        } catch {
+            report("Couldn't print: \(error.localizedDescription)")
+        }
+    }
+
+    /// A new message makes the summary out of date.
+    private func summaryKey(_ c: Conversation) -> String { c.id + "|" + c.messages.map(\.id).joined(separator: ",") }
+    func summary(of c: Conversation) -> GeneratedSummary? { summaries[summaryKey(c)] }
+
+    func summarize(_ c: Conversation) async throws {
+        let messages = c.messages.filter { !$0.labels.contains(Label.drafts) }.map { m in
+            (from: ownAddresses.contains(m.from.email.lowercased()) ? "You" : m.from.display,
+             date: m.received.formatted(date: .abbreviated, time: .shortened), text: store.text(of: m, limit: 20_000))
+        }
+        summaries[summaryKey(c)] = try await Summarizer.summarize(messages, subject: c.subject)
     }
 
     // MARK: Writing

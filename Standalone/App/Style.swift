@@ -235,7 +235,15 @@ struct SearchField: View {
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 4) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).opacity(isActive ? 1 : 0.5).frame(width: 16)
+            Menu {
+                Section("Search Only") {
+                    ForEach(Self.filters, id: \.1) { title, filter in Button(title) { add(filter) } }
+                }
+            } label: {
+                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.secondary).opacity(isActive ? 1 : 0.5).frame(width: 16)
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("Search Filters").accessibilityLabel("Search Filters")
             PlainTextField(prompt: "Search \(model.placeTitle)", text: $model.search, isFocused: $isFocused, focusRequests: model.searchRequests) {
                 Task { await model.searchServer() }
             }
@@ -248,6 +256,16 @@ struct SearchField: View {
         .frame(height: 24)
         .background(isFocused ? Style.content : Style.hover, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
+    }
+
+    private static let filters = [("From…", "from:"), ("To…", "to:"), ("Subject…", "subject:"), ("With Attachments", "has:attachment"), ("Unread", "is:unread"),
+                                  ("Flagged", "is:flagged"), ("Last 7 Days", "newer_than:7d"), ("Older Than a Year", "older_than:1y")]
+
+    /// The filters are plain text, so choosing one also shows how to type it.
+    private func add(_ filter: String) {
+        let old = model.search.trimmingCharacters(in: .whitespaces)
+        model.search = (old.isEmpty ? "" : old + " ") + filter + (filter.hasSuffix(":") ? "" : " ")
+        model.searchRequests += 1
     }
 }
 
@@ -316,6 +334,11 @@ private struct PlainTextField: NSViewRepresentable {
         f.setAccessibilityLabel(prompt)
         guard context.coordinator.requests != focusRequests else { return }
         context.coordinator.requests = focusRequests
-        DispatchQueue.main.async { [weak f] in f?.window?.makeFirstResponder(f) }
+        DispatchQueue.main.async { [weak f] in
+            guard let f else { return }
+            f.window?.makeFirstResponder(f)
+            // After a filter from the menu, typing goes on. Otherwise it replaces the old search.
+            if f.stringValue.hasSuffix(":") || f.stringValue.hasSuffix(" ") { f.currentEditor()?.selectedRange = NSRange(location: f.stringValue.utf16.count, length: 0) }
+        }
     }
 }

@@ -87,6 +87,7 @@ final class AppModel {
     var searchRequests = 0
     /// Where the message list is in the window. The search field lines up with it.
     var listColumn = CGRect.zero
+    let toolbarItems = ToolbarItems()
     var prompt: Prompt?
     let finder = MessageFinder()
     /// Messages whose remote images the user asked for.

@@ -18,22 +18,23 @@ struct MainView: View {
             // In a narrow window the list gives way, so the message stays readable.
             let widest = min(560, max(260, window.size.width - sidebar - 325))
             let list = min(listWidth, widest).rounded(.down)
+            let spans = model.toolbarItems.spans(width: window.size.width)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SidebarView()
                     ActivityView(showsAddAccount: $showsAddAccount)
                 }
                 .frame(width: sidebar).background(Style.sidebar)
-                .modifier(ToolbarFade(height: top, color: Style.sidebar))
+                .modifier(ToolbarFade(height: top, color: Style.sidebar, spans: spans))
                 ColumnDivider(width: $sidebarWidth, range: 185...320).ignoresSafeArea(edges: .top)
                 ConversationListView().frame(width: list).background(Style.content)
-                    .modifier(ToolbarFade(height: top, color: Style.content))
+                    .modifier(ToolbarFade(height: top, color: Style.content, spans: spans))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
                 ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest).ignoresSafeArea(edges: .top)
                 DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
-                    .modifier(ToolbarFade(height: top, color: Style.content))
+                    .modifier(ToolbarFade(height: top, color: Style.content, spans: spans))
             }
-            .background { ToolbarBlur(height: top, lines: [sidebar, sidebar + 1 + list]) }
+            .background { ToolbarBlur(height: top, lines: [sidebar, sidebar + 1 + list], spans: spans, items: model.toolbarItems) }
         }
         .navigationTitle(model.placeTitle)
         .toolbar(id: "mail") { MailToolbar() }

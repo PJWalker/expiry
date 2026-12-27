@@ -81,7 +81,7 @@ Next to each message and sender is a picture, the first of these that exists:
 
 Logos are fetched from the organisation's own site, once, when its mail first comes on screen or its picture is needed in the Dock, and kept on this Mac. No logo service is involved. A site may keep its icon on another host. The request doesn't say which message or address it is for, but it does tell the site that someone at your internet address looked. Turn it off in Settings > Senders. A logo is no proof that mail is genuine.
 
-Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it, with spaces and separators. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
+Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it, with spaces and separators. Mail scrolls on under the toolbar, and is blurred only behind the items. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
 
 The Dock icon shows the unread messages in the Inboxes of all accounts: up to three as a stack of their senders' pictures, the newest on top, and more than that as a number. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 

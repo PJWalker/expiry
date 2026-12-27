@@ -771,7 +771,7 @@ final class AppModel {
         d.message.subject = m.subject.lowercased().hasPrefix("fwd:") ? m.subject : "Fwd: \(m.subject)"
         do {
             d.message.attachments = try await content(of: m).attachments.map {
-                .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded)
+                .init(name: AttachmentFiles.name($0), type: $0.type, data: $0.decoded)
             }
         } catch { report("The attachments couldn't be included: \(error.localizedDescription)") }
         d.text = RichText.body(signature: signature(a.id), quoted: """
@@ -809,7 +809,7 @@ final class AppModel {
             d.text = c.html.map { RichText.attributed(html: $0) } ?? RichText.plain(PlainText.extract(part))
             d.message.references = m.references
             d.message.inReplyTo = m.references.last
-            d.message.attachments = c.attachments.map { .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded) }
+            d.message.attachments = c.attachments.map { .init(name: AttachmentFiles.name($0), type: $0.type, data: $0.decoded) }
             d.savedDraft = m.id
             return d
         } catch { report(error.localizedDescription); return nil }
@@ -937,10 +937,11 @@ final class AppModel {
 
     /// Closing a message that wasn't sent keeps it in Drafts, as Gmail does.
     func keep(_ d: ComposeDraft) async {
-        drafts[d.id] = nil
+        drafts[d.id] = d   // until it's saved: quitting meanwhile keeps it for the next start
         notices.removeAll { $0.draft == d.id }
         do {
             try await service(d.accountID).saveDraft(try finished(d), replacing: d.savedDraft)
+            drafts[d.id] = nil
             unsent.remove(d.id)
             await sync(d.accountID)
         } catch {

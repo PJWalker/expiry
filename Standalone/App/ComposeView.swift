@@ -278,6 +278,5 @@ private struct SendTimeView: View {
         }
         .fixedSize()
         .padding(14)
-        .frame(minWidth: 290)
     }
 }

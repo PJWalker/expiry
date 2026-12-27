@@ -786,7 +786,7 @@ final class AppModel {
         let target = NSObject()
         undoTargets[q.id] = target
         undoManager?.registerUndo(withTarget: target) { [weak self] _ in
-            MainActor.assumeIsolated { if let self, let d = takeBack(q.id) { composeRequests.append(d) } }
+            MainActor.assumeIsolated { if let self, let d = self.takeBack(q.id) { self.composeRequests.append(d) } }
         }
         undoManager?.setActionName("Send")
     }

@@ -59,9 +59,17 @@ The list is grouped by sender, with the sender of the newest message first. The 
 
 Each message takes five lines: sender and time, subject, and three lines of text. Groups start folded, showing their three newest subjects and how many more there are. Select a group to read all its mail in the message pane, in the order of the list; each message is marked as read after a second on screen. Click the arrow, double-click, or press → or ← to unfold and fold it. Archive, delete and the other actions work on a whole selected group, and so does a right-click. A sender with only one message is shown as that message.
 
+Next to each message and sender is a picture, the first of these that exists:
+1. One you chose: right-click a message or a sender's group, then Choose Picture.
+2. Their photo in Contacts, if you allow access.
+3. Their organisation's logo: the one it publishes for mail apps ([BIMI](https://bimigroup.org)), else its website's icon. Personal addresses, such as gmail.com, your own domain and junk mail get none.
+4. Their initials, on a colour that stays the same.
+
+Logos are fetched from the organisation's own site, once, when its mail first comes on screen or its picture is needed in the Dock, and kept on this Mac. No logo service is involved. A site may keep its icon on another host. The request doesn't say which message or address it is for, but it does tell the site that someone at your internet address looked. Turn it off in Settings > Senders. A logo is no proof that mail is genuine.
+
 Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it, with spaces and separators. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
 
-The Dock icon shows how many unread messages are in the Inboxes of all accounts. The icon is drawn in `Icon.svg`.
+The Dock icon shows the unread messages in the Inboxes of all accounts: up to three as a stack of their senders' pictures, the newest on top, and more than that as a number. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 
 Remote images are blocked until you ask for them, and scripts in messages never run. Printing leaves them out too, unless you've loaded them.
 

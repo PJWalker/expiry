@@ -17,9 +17,13 @@ enum AttachmentFiles {
 
     /// Each gets a folder of its own, so that two with the same name don't meet.
     static func url(_ part: MIMEPart, _ index: Int, of message: String) throws -> URL {
-        let folder = root.appendingPathComponent(message).appendingPathComponent("\(index)", isDirectory: true)
+        try url(part.decoded, named: name(part), "\(index)", of: message)
+    }
+
+    static func url(_ data: Data, named name: String, _ place: String, of message: String) throws -> URL {
+        let folder = root.appendingPathComponent(message).appendingPathComponent(place, isDirectory: true)
         // Longer names than this can't be saved.
-        var file = name(part)
+        var file = name
         if file.utf8.count > 200 {
             let ending = (file as NSString).pathExtension
             file = String(file.prefix(60)) + (ending.isEmpty || ending.count > 10 ? "" : ".\(ending)")
@@ -27,13 +31,13 @@ enum AttachmentFiles {
         let url = folder.appendingPathComponent(file)
         if !FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try write(part, to: url)
+            try write(data, to: url)
         }
         return url
     }
 
-    static func write(_ part: MIMEPart, to url: URL) throws {
-        try part.decoded.write(to: url, options: .atomic)
+    static func write(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: .atomic)
         // Mark it as downloaded, so macOS checks it before opening.
         var values = URLResourceValues()
         values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment]
@@ -82,7 +86,7 @@ struct AttachmentsView: View {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = AttachmentFiles.name(part)
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        attempt { try AttachmentFiles.write(part, to: url) }
+        attempt { try AttachmentFiles.write(part.decoded, to: url) }
     }
 
     private func saveAll() {
@@ -101,7 +105,7 @@ struct AttachmentsView: View {
                     url = folder.appendingPathComponent("\(name.deletingPathExtension) \(n)" + (name.pathExtension.isEmpty ? "" : ".\(name.pathExtension)"))
                     n += 1
                 }
-                try AttachmentFiles.write(part, to: url)
+                try AttachmentFiles.write(part.decoded, to: url)
             }
         }
     }

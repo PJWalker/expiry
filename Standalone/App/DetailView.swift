@@ -340,6 +340,7 @@ struct MessageCard: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
+            AvatarView(sender: message.from).padding(.top, 1)
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
                     Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)

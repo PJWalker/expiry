@@ -74,9 +74,7 @@ struct InvitationView: View {
 
     private func open() {
         do {
-            // Part of the attachment's name for macOS, so the event's own name isn't used.
-            let part = MIMEPart(headers: [("Content-Disposition", "attachment; filename=\"Event.ics\"")], type: "text/calendar", parameters: [:], body: invitation.source, children: [])
-            NSWorkspace.shared.open(try AttachmentFiles.url(part, -1, of: message.id))
+            NSWorkspace.shared.open(try AttachmentFiles.url(invitation.source, named: "Event.ics", "event", of: message.id))
         } catch { model.alert = error.localizedDescription }
     }
 }

@@ -25,6 +25,14 @@ struct ExpiryApp: App {
         .restorationBehavior(.disabled)
         .commandsRemoved()
 
+        Window("Add Account", id: "addAccount") {
+            AddAccountView().environment(model)
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        .commandsRemoved()
+
         Settings {
             SettingsView().environment(model)
         }

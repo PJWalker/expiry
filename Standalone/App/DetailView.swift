@@ -375,15 +375,17 @@ struct MessageCard: View {
     private func save(_ part: MIMEPart) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = part.filename ?? "Attachment"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try part.decoded.write(to: url, options: .atomic)
-            // Mark it as downloaded, so macOS checks it before opening.
-            var values = URLResourceValues()
-            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment]
-            var target = url
-            try? target.setResourceValues(values)
-        } catch { model.alert = error.localizedDescription }
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            do {
+                try part.decoded.write(to: url, options: .atomic)
+                // Mark it as downloaded, so macOS checks it before opening.
+                var values = URLResourceValues()
+                values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment]
+                var target = url
+                try? target.setResourceValues(values)
+            } catch { model.report(error.localizedDescription) }
+        }
     }
 }
 

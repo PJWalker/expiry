@@ -17,30 +17,35 @@ struct SettingsView: View {
 
 private struct AccountsPane: View {
     @Environment(AppModel.self) private var model
-    @State private var adding = false
+    @Environment(\.openWindow) private var openWindow
     @State private var removing: Account?
 
     var body: some View {
         Form {
             ForEach(model.accounts) { a in
+                let isRemoving = removing?.id == a.id
                 LabeledContent {
-                    Button("Remove…") { removing = a }
+                    if isRemoving {
+                        Button("Cancel") { removing = nil }
+                        Button("Remove", role: .destructive) { removing = nil; model.remove(a) }
+                    } else {
+                        Button("Remove…") { removing = a }
+                    }
                 } label: {
                     Text(a.label)
                     Text("\(a.address.email) · \(a.imap.host)\(model.isGmail(a.id) ? " · Gmail labels" : "")")
-                    if let p = model.problems[a.id] { Text(p) }
+                    if isRemoving {
+                        Text("Remove this account? Its mail stays on the server. Due dates, snoozing and expiry decisions are kept only on this Mac and will be lost.")
+                    } else if let p = model.problems[a.id] { Text(p) }
                 }
             }
-            Button("Add Account…") { adding = true }
+            Button("Add Account…") { openWindow(id: "addAccount") }
         }
         .formStyle(.grouped)
-        .sheet(isPresented: $adding) { AddAccountView() }
-        .confirmationDialog("Remove “\(removing?.label ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) { if let removing { model.remove(removing) } }
-        } message: { Text("Its mail stays on the server. Due dates, snoozing and expiry decisions are kept only on this Mac and will be lost.") }
     }
 }
 
+/// In a window of its own.
 struct AddAccountView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -59,7 +64,7 @@ struct AddAccountView: View {
 
     var body: some View {
         Form {
-            Section("Add an Account") {
+            Section {
                 Picker("Type", selection: $provider) { ForEach(Provider.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 TextField("Your name", text: $name)
                 TextField("Email address", text: $email)
@@ -84,10 +89,19 @@ struct AddAccountView: View {
                 }
             }
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button(isChecking ? "Checking…" : "Sign In") { Task { await add() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isChecking || !Address(email: email).isValid || password.isEmpty)
+            }
         }
         .formStyle(.grouped)
         .disabled(isChecking)
         .frame(width: 480)
+        .fixedSize(horizontal: false, vertical: true)
+        // The window keeps what was typed when it closes, and a password mustn't wait there.
+        .onDisappear { (email, password, username, problem) = ("", "", "", nil) }
         .onChange(of: email) { old, new in
             let guess = Provider.guess(email: new)
             if guess != .other { provider = guess }
@@ -97,13 +111,6 @@ struct AddAccountView: View {
             if smtpHost.isEmpty || smtpHost == was.smtp.host { smtpHost = now.smtp.host }
         }
         .onChange(of: smtpSecurity) { smtpPort = smtpSecurity == .tls ? 465 : 587 }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button(isChecking ? "Checking…" : "Sign In") { Task { await add() } }
-                    .disabled(isChecking || !Address(email: email).isValid || password.isEmpty)
-            }
-        }
     }
 
     private func add() async {

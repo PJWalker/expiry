@@ -6,12 +6,10 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openWindow) private var openWindow
-    @State private var showsAddAccount = false
     @AppStorage("sidebarWidth") private var sidebarWidth = 190.0
     @AppStorage("listWidth") private var listWidth = 330.0
 
     var body: some View {
-        @Bindable var model = model
         GeometryReader { window in
             let top = window.safeAreaInsets.top
             // Whole points, or the lines between the columns blur and don't meet their ends in the toolbar.
@@ -22,7 +20,7 @@ struct MainView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SidebarView()
-                    ActivityView(showsAddAccount: $showsAddAccount)
+                    ActivityView()
                 }
                 .frame(width: sidebar).background(Style.sidebar)
                 .modifier(ToolbarFade(height: top, color: Style.sidebar))
@@ -42,22 +40,11 @@ struct MainView: View {
         .onAppear {
             model.undoManager = undoManager
             model.openWindow = openWindow
-            if model.accounts.isEmpty { showsAddAccount = true }
+            if model.accounts.isEmpty { openWindow(id: "addAccount") }
         }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .focusedSceneValue(\.isMailWindow, true)
         .onOpenURL(perform: compose)
-        .sheet(isPresented: $showsAddAccount) { AddAccountView() }
-        .sheet(item: $model.datePrompt) { DatePromptView(prompt: $0) }
-        .alert("Something went wrong", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
-            if !model.unsaved.isEmpty {
-                Button("Reopen Message") {
-                    model.unsaved.forEach { openWindow(id: "compose", value: $0) }
-                    model.unsaved = []
-                }
-            }
-            Button("OK", role: .cancel) {}
-        } message: { Text(model.alert ?? "") }
     }
 
     /// mailto: links
@@ -190,16 +177,36 @@ private struct SidebarRow: View {
 /// What the app is doing, and what went wrong, at the bottom of the sidebar. Takes no space when there is nothing to say.
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
-    @Binding var showsAddAccount: Bool
+    @Environment(\.openWindow) private var openWindow
     @State private var activities: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if model.accounts.isEmpty { Button("Add Account…") { showsAddAccount = true }.buttonStyle(.link) }
+            if model.accounts.isEmpty { Button("Add Account…") { openWindow(id: "addAccount") }.buttonStyle(.link) }
             ForEach(problems, id: \.self) { p in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle").frame(width: 14)
                     Text(p).lineLimit(3).help(p)
+                }
+            }
+            ForEach(model.notices) { n in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").frame(width: 14)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(n.text).lineLimit(5).help(n.text)
+                        if let id = n.draft {
+                            Button("Reopen Message") {
+                                model.close(n)
+                                openWindow(id: "compose", value: id)
+                            }.buttonStyle(.link)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    // The only way back to an unsaved message mustn't be closed by accident.
+                    if n.draft == nil {
+                        Button { model.close(n) } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).contentShape(.rect) }
+                            .buttonStyle(.plain).help("Close").accessibilityLabel("Close")
+                    }
                 }
             }
             ForEach(activities, id: \.self) { a in
@@ -215,6 +222,7 @@ struct ActivityView: View {
         .overlay(alignment: .top) { if !isEmpty { HLine() } }
         .animation(.easeOut(duration: 0.2), value: activities)
         .animation(.easeOut(duration: 0.2), value: problems)
+        .animation(.easeOut(duration: 0.2), value: model.notices.map(\.id))
         .task(id: running) {
             // Most checks take a moment. Showing those would only flicker.
             if !running.isEmpty, activities.isEmpty { try? await Task.sleep(for: .seconds(0.4)) }
@@ -222,7 +230,7 @@ struct ActivityView: View {
         }
     }
 
-    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && activities.isEmpty }
+    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && model.notices.isEmpty && activities.isEmpty }
 
     private var running: [String] {
         (model.syncing.isEmpty ? [] : ["Checking for mail…"]) + (model.isAssessing ? ["Assessing new mail…"] : [])
@@ -242,8 +250,15 @@ struct ConversationListView: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        ScrollViewReader { scroll in
+            // Its popover needs the row on screen.
+            list.onChange(of: model.prompt?.id) { if let p = model.prompt { scroll.scrollTo(p.row) } }
+        }
+    }
+
+    private var list: some View {
         @Bindable var model = model
-        List(selection: $model.selection) {
+        return List(selection: $model.selection) {
             ForEach(model.groups) { g in
                 let hasHeading = model.hasHeading(g), isOpen = model.isOpen(g)
                 if hasHeading {
@@ -309,6 +324,8 @@ struct ConversationListView: View {
                 RoundedRectangle(cornerRadius: Style.radius)
                     .fill(isStrong(id) ? Style.selection : model.selection.contains(id) ? Style.quietSelection : .clear)
                     .padding(.horizontal, 6))
+            .popover(item: Binding(get: { model.prompt?.row == id ? model.prompt : nil },
+                                   set: { if $0 == nil, model.prompt?.row == id { model.prompt = nil } }), arrowEdge: .trailing) { PromptView(prompt: $0) }
     }
 
     private func row(_ c: Conversation, indent: CGFloat) -> some View {
@@ -527,7 +544,7 @@ struct ExpiryMenu: View {
 
     var body: some View {
         Button("Expire After a Day") { model.setExpiry(conversations, .fleeting) }
-        Button("Expire After a Date…") { model.datePrompt = DatePrompt(kind: .expiry, conversations: conversations) }
+        Button("Expire After a Date…") { model.ask(.expiry, conversations) }
         Button("Never Expire") { model.setExpiry(conversations, .needsAttention) }
         Button("Decide Automatically") { model.setExpiry(conversations, .unassessed) }
         if let sender = conversations.first?.latest.from, conversations.allSatisfy({ $0.latest.from.email == sender.email }),
@@ -549,7 +566,7 @@ struct DueMenu: View {
         Button("Today") { set(0) }
         Button("Tomorrow") { set(1) }
         Button("In a Week") { set(7) }
-        Button("Other…") { model.datePrompt = DatePrompt(kind: .due, conversations: conversations) }
+        Button("Other…") { model.ask(.due, conversations) }
         if conversations.contains(where: { $0.due != nil }) {
             Divider()
             Button("Remove Due Date") { model.setDue(conversations, nil) }
@@ -570,7 +587,7 @@ struct SnoozeMenu: View {
         ForEach(SnoozeTime.choices()) { t in
             Button("\(t.title), \(t.label)") { model.snooze(conversations, until: t.date) }
         }
-        Button("Other…") { model.datePrompt = DatePrompt(kind: .snooze, conversations: conversations) }
+        Button("Other…") { model.ask(.snooze, conversations) }
         if conversations.contains(where: { $0.snoozedUntil != nil }) {
             Divider()
             Button("Return to Inbox Now") { model.snooze(conversations, until: nil) }
@@ -604,56 +621,59 @@ struct LabelMenus: View {
             Menu("Move to") {
                 ForEach(labels, id: \.self) { l in Button(l) { model.move(conversations, to: l) } }
                 if !labels.isEmpty { Divider() }
-                Button(model.isGmail(account) ? "New Label…" : "New Folder…") { newLabel(account) }
+                Button(model.isGmail(account) ? "New Label…" : "New Folder…") { model.ask(.newLabel, conversations) }
             }
         }
-    }
-
-    private func newLabel(_ account: String) {
-        let a = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        a.messageText = model.isGmail(account) ? "New Label" : "New Folder"
-        a.accessoryView = field
-        a.addButton(withTitle: "Create")
-        a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = field
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        Task { await model.createLabel(name, accountID: account, then: conversations) }
     }
 }
 
-struct DatePromptView: View {
+/// Asks for a date or a name, in a popover. Clicking elsewhere or Escape closes it.
+struct PromptView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let prompt: DatePrompt
+    let prompt: Prompt
     @State private var date = Calendar.current.startOfDay(for: .now).addingTimeInterval(86_400)
+    @State private var name = ""
+    @FocusState private var isNaming: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(title).font(.headline)
-            DatePicker("", selection: $date, in: (prompt.kind == .snooze ? .now : Calendar.current.startOfDay(for: .now))...,
-                       displayedComponents: prompt.kind == .snooze ? [.date, .hourAndMinute] : .date)
-                .datePickerStyle(.graphical).labelsHidden()
-            Text(note).font(.caption).foregroundStyle(.secondary)
+            if prompt.kind == .newLabel {
+                TextField("Name", text: $name).frame(width: 220).focused($isNaming)
+            } else {
+                DatePicker("", selection: $date, in: (prompt.kind == .snooze ? .now : Calendar.current.startOfDay(for: .now))...,
+                           displayedComponents: prompt.kind == .snooze ? [.date, .hourAndMinute] : .date)
+                    .datePickerStyle(.graphical).labelsHidden()
+                Text(note).font(.caption).foregroundStyle(.secondary)
+            }
             HStack {
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Set") {
-                    switch prompt.kind {
-                    case .due: model.setDue(prompt.conversations, date)
-                    case .expiry: model.setExpiry(prompt.conversations, .dated, until: date)
-                    case .snooze: model.snooze(prompt.conversations, until: date)
-                    }
-                    dismiss()
-                }.keyboardShortcut(.defaultAction)
+                Button(prompt.kind == .newLabel ? "Create" : "Set") { set(); dismiss() }.keyboardShortcut(.defaultAction)
+                    .disabled(prompt.kind == .newLabel && trimmed.isEmpty)
             }
         }
-        .padding(20)
+        .padding(14)
         .fixedSize()
         .onAppear {
+            isNaming = prompt.kind == .newLabel
             // Midnight is no time to be reminded of anything.
             if prompt.kind == .snooze { date = Calendar.current.date(bySettingHour: SnoozeTime.morning, minute: 0, second: 0, of: date) ?? date }
+        }
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func set() {
+        let cs = prompt.conversations
+        switch prompt.kind {
+        case .due: model.setDue(cs, date)
+        case .expiry: model.setExpiry(cs, .dated, until: date)
+        case .snooze: model.snooze(cs, until: date)
+        case .newLabel:
+            guard let account = cs.first?.accountID else { return }
+            let name = trimmed
+            Task { await model.createLabel(name, accountID: account, then: cs) }
         }
     }
 
@@ -662,6 +682,7 @@ struct DatePromptView: View {
         case .due: "Due Date"
         case .expiry: "Expire After"
         case .snooze: "Snooze Until"
+        case .newLabel: prompt.conversations.first.map { model.isGmail($0.accountID) } == true ? "New Label" : "New Folder"
         }
     }
 
@@ -670,6 +691,7 @@ struct DatePromptView: View {
         case .due: "Messages with a due date never expire."
         case .expiry: "Archived at the end of the day after this date."
         case .snooze: "Hidden from the Inbox until then."
+        case .newLabel: ""
         }
     }
 }

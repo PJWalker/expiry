@@ -90,11 +90,14 @@ final class Avatars {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
         panel.message = "Choose a picture for \(sender.display)."
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let data = try? Data(contentsOf: url), let png = LogoLoader.png(data, isPhoto: true) else { NSSound.beep(); return }
-        let email = sender.email.lowercased()
-        try? png.write(to: file(email), options: .atomic)
-        chosen[email] = NSImage(data: png)
+        // A window of its own, which mail can still be used behind.
+        panel.begin { [self] response in
+            guard response == .OK, let url = panel.url else { return }
+            guard let data = try? Data(contentsOf: url), let png = LogoLoader.png(data, isPhoto: true) else { NSSound.beep(); return }
+            let email = sender.email.lowercased()
+            try? png.write(to: file(email), options: .atomic)
+            chosen[email] = NSImage(data: png)
+        }
     }
 
     func removeChosen(_ email: String) {

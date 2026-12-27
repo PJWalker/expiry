@@ -18,12 +18,22 @@ struct ComposeDraft: Identifiable, Equatable {
     var needsSaving = false      // an earlier attempt to save it failed
 }
 
-/// A date the user is choosing, for a due date, an expiry or snoozing.
-struct DatePrompt: Identifiable {
-    enum Kind { case due, expiry, snooze }
+/// Something the user is asked for about conversations, in a popover beside them: a date, or a new label's name.
+struct Prompt: Identifiable {
+    enum Kind { case due, expiry, snooze, newLabel }
     let id = UUID()
     var kind: Kind
     var conversations: [Conversation]
+    /// The row of the message list it points at.
+    var row: String
+}
+
+/// Something that went wrong. It stays at the bottom of the sidebar until the user closes it.
+struct Notice: Identifiable {
+    let id = UUID()
+    var text: String
+    /// A message that couldn't be saved, and can be opened again.
+    var draft: UUID?
 }
 
 @MainActor @Observable
@@ -72,12 +82,12 @@ final class AppModel {
     private(set) var syncing: Set<String> = []
     private(set) var problems: [String: String] = [:]     // account id, or "expiry"
     private(set) var isAssessing = false
-    var alert: String?
+    private(set) var notices: [Notice] = []
     /// Goes up when the search field should take the keyboard.
     var searchRequests = 0
     /// Where the message list is in the window. The search field lines up with it.
     var listColumn = CGRect.zero
-    var datePrompt: DatePrompt?
+    var prompt: Prompt?
     let finder = MessageFinder()
     /// Messages whose remote images the user asked for.
     var allowsImages: Set<String> = []
@@ -139,6 +149,21 @@ final class AppModel {
         outbox.onFailure = { [weak self] m in self?.sendingFailed(m) }
         reload()
         if isDemo, let c = conversations.first(where: { $0.expiresAt != nil && $0.hasDate }) { selection = [c.id] }
+    }
+
+    // MARK: Telling and asking the user
+
+    func report(_ text: String, draft: UUID? = nil) {
+        notices.removeAll { $0.text == text && $0.draft == draft }
+        notices.append(Notice(text: text, draft: draft))
+    }
+
+    func close(_ n: Notice) { notices.removeAll { $0.id == n.id } }
+
+    func ask(_ kind: Prompt.Kind, _ cs: [Conversation]) {
+        guard let first = cs.first else { return }
+        let group = groups.first { $0.conversations.contains { $0.id == first.id } }
+        prompt = Prompt(kind: kind, conversations: cs, row: group.flatMap { hasHeading($0) && !isOpen($0) ? $0.id : nil } ?? first.id)
     }
 
     // MARK: Running
@@ -554,7 +579,7 @@ final class AppModel {
         do {
             try await services[accountID]?.createLabel(name)
             if isGmail(accountID) { setLabel(name, on: true, cs) } else { move(cs, to: name) }
-        } catch { alert = error.localizedDescription }
+        } catch { report(error.localizedDescription) }
     }
 
     private func inboxIDs(_ cs: [Conversation]) -> [String] {
@@ -599,7 +624,7 @@ final class AppModel {
 
     func unsubscribe(from m: MessageRecord, _ ways: [Unsubscribe]) async {
         let sender = m.from.email.lowercased()
-        guard !isDemo else { alert = "Unsubscribing isn't possible in the demo."; return }
+        guard !isDemo else { report("Unsubscribing isn't possible in the demo."); return }
         guard unsubscribing.insert(sender).inserted else { return }
         defer { unsubscribing.remove(sender) }
         do {
@@ -622,8 +647,8 @@ final class AppModel {
                     return
                 }
             }
-            alert = "\(m.from.display) didn't confirm that you're unsubscribed."
-        } catch { alert = "You couldn't be unsubscribed from \(m.from.display): \(error.localizedDescription)" }
+            report("\(m.from.display) didn't confirm that you're unsubscribed.")
+        } catch { report("You couldn't be unsubscribed from \(m.from.display): \(error.localizedDescription)") }
     }
 
     // MARK: Notifications
@@ -675,7 +700,6 @@ final class AppModel {
     func printMessages(_ messages: [MessageRecord]? = nil) async {
         let list = messages ?? selected.flatMap(\.messages)
         guard let window = NSApp.mainWindow, let first = list.first else { return NSSound.beep() }
-        problems["print"] = nil
         do {
             var pages: [(MessageRecord, MIMEPart.Content)] = []
             for m in list { pages.append((m, try await content(of: m))) }
@@ -683,10 +707,7 @@ final class AppModel {
             let loadsRemote = pages.allSatisfy { allowsImages.contains($0.id) || !MessageHTML.hasRemoteContent($1) }
             MailPrinter.print(pages, title: first.subject, loadsRemote: loadsRemote, in: window)
         } catch {
-            // At the bottom of the sidebar, until it's old news.
-            problems["print"] = "Couldn't print: \(error.localizedDescription)"
-            try? await Task.sleep(for: .seconds(20))
-            problems["print"] = nil
+            report("Couldn't print: \(error.localizedDescription)")
         }
     }
 
@@ -752,7 +773,7 @@ final class AppModel {
             d.message.attachments = try await content(of: m).attachments.map {
                 .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded)
             }
-        } catch { alert = "The attachments couldn't be included: \(error.localizedDescription)" }
+        } catch { report("The attachments couldn't be included: \(error.localizedDescription)") }
         d.text = RichText.body(signature: signature(a.id), quoted: """
 
         Begin forwarded message:
@@ -791,7 +812,7 @@ final class AppModel {
             d.message.attachments = c.attachments.map { .init(name: $0.filename ?? "Attachment", type: $0.type, data: $0.decoded) }
             d.savedDraft = m.id
             return d
-        } catch { alert = error.localizedDescription; return nil }
+        } catch { report(error.localizedDescription); return nil }
     }
 
     func signature(_ accountID: String) -> String { writing.signatures[accountID] ?? "" }
@@ -917,6 +938,7 @@ final class AppModel {
     /// Closing a message that wasn't sent keeps it in Drafts, as Gmail does.
     func keep(_ d: ComposeDraft) async {
         drafts[d.id] = nil
+        notices.removeAll { $0.draft == d.id }
         do {
             try await service(d.accountID).saveDraft(try finished(d), replacing: d.savedDraft)
             unsent.remove(d.id)
@@ -925,12 +947,9 @@ final class AppModel {
             var d = d
             d.needsSaving = true
             drafts[d.id] = d
-            alert = "“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)"
-            unsaved.append(d.id)
+            report("“\(d.message.subject)” couldn't be saved to Drafts: \(error.localizedDescription)", draft: d.id)
         }
     }
-    /// Messages that couldn't be saved. They can be opened again from the alert.
-    var unsaved: [UUID] = []
 
     // MARK: Accounts
 

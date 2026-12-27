@@ -24,21 +24,26 @@ private struct AccountsPane: View {
     var body: some View {
         Form {
             ForEach(model.accounts) { a in
+                let isRemoving = removing?.id == a.id
                 LabeledContent {
-                    Button("Remove…") { removing = a }
+                    if isRemoving {
+                        Button("Cancel") { removing = nil }
+                        Button("Remove", role: .destructive) { removing = nil; model.remove(a) }
+                    } else {
+                        Button("Remove…") { removing = a }
+                    }
                 } label: {
                     Text(a.label)
                     Text("\(a.address.email) · \(a.imap.host)\(model.isGmail(a.id) ? " · Gmail labels" : "")")
-                    if let p = model.problems[a.id] { Text(p) }
+                    if isRemoving {
+                        Text("Remove this account? Its mail stays on the server. Due dates, snoozing and expiry decisions are kept only on this Mac and will be lost.")
+                    } else if let p = model.problems[a.id] { Text(p) }
                 }
             }
             Button("Add Account…") { adding = true }
         }
         .formStyle(.grouped)
         .sheet(isPresented: $adding) { AddAccountView() }
-        .confirmationDialog("Remove “\(removing?.label ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
-            Button("Remove", role: .destructive) { if let removing { model.remove(removing) } }
-        } message: { Text("Its mail stays on the server. Due dates, snoozing and expiry decisions are kept only on this Mac and will be lost.") }
     }
 }
 

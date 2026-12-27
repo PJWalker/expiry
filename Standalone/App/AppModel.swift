@@ -1,6 +1,7 @@
 import AppKit
 import MailCore
 import SwiftUI
+import UserNotifications
 
 /// A message being written, in its own window.
 struct ComposeDraft: Identifiable {

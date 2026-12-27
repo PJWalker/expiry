@@ -85,6 +85,7 @@ struct ComposeView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) { FormatButtons(controller: editor) }
                 .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.flexible)
             ToolbarItem(placement: .primaryAction) { tools(d.wrappedValue) }
                 .sharedBackgroundVisibility(.hidden)
         }
@@ -113,7 +114,7 @@ struct ComposeView: View {
                 ForEach(model.writing.templates) { t in Button(t.name.isEmpty ? "Untitled" : t.name) { insert(t) } }
                 if !model.writing.templates.isEmpty { Divider() }
                 Button("Save as Template…") { templateName = d.message.subject; namesTemplate = true }
-            }
+            }.accessibilityLabel("Templates")
             Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc").accessibilityLabel("Show or hide Bcc")
             Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
                 .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files").accessibilityLabel("Attach files")
@@ -121,7 +122,7 @@ struct ComposeView: View {
                 ForEach(SendTime.suggestions(), id: \.title) { t in Button("\(t.title), \(Dates.full(t.date))") { send(at: t.date) } }
                 Divider()
                 Button("Other…") { picksTime = true }
-            }.disabled(!isAddressed)
+            }.accessibilityLabel("Send Later").disabled(!isAddressed)
             Button { send() } label: { Label("Send", systemImage: "paperplane") }
                 .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send").accessibilityLabel("Send")
                 .disabled(!isAddressed)

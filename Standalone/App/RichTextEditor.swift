@@ -23,9 +23,14 @@ final class EditorController {
         guard let view, let window = view.window else { return }
         let (range, link) = RichTextEditing.linkTarget(view)
         view.scrollRangeToVisible(range)
-        // The first line of the selection, or the insertion point.
-        let onScreen = view.firstRect(forCharacterRange: range, actualRange: nil)
-        var rect = view.convert(window.convertFromScreen(onScreen), from: nil)
+        var rect: NSRect
+        if range.length > 0, let layout = view.layoutManager, let box = view.textContainer {
+            // All selected lines that are in view, so the popover doesn't cover any.
+            rect = layout.boundingRect(forGlyphRange: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: box)
+                .offsetBy(dx: view.textContainerOrigin.x, dy: view.textContainerOrigin.y).intersection(view.visibleRect)
+        } else {
+            rect = view.convert(window.convertFromScreen(view.firstRect(forCharacterRange: range, actualRange: nil)), from: nil)
+        }
         rect.size.width = max(rect.width, 1)
         rect.size.height = max(rect.height, 1)
         let p = NSPopover()
@@ -49,6 +54,8 @@ final class EditorController {
 
 /// AppKit's text view, because SwiftUI's editor has no lists or links.
 struct RichTextEditor: NSViewRepresentable {
+    /// Read once, when the view appears. After that only the view changes it: an update can still carry
+    /// an older text, and setting that would undo typing and move the insertion point.
     @Binding var text: NSAttributedString
     let controller: EditorController
     var label = "Message"
@@ -115,16 +122,12 @@ struct RichTextEditor: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: RichTextEditor
-        /// What the view and the binding last agreed on.
-        var shown: NSAttributedString?
         /// The text view doesn't keep its storage alive.
         let storage = NSTextStorage()
         init(_ parent: RichTextEditor) { self.parent = parent }
 
         func textDidChange(_ n: Notification) {
-            let copy = NSAttributedString(attributedString: storage)
-            shown = copy
-            parent.text = copy
+            parent.text = NSAttributedString(attributedString: storage)
             refresh()
         }
         func textViewDidChangeSelection(_ n: Notification) { refresh() }
@@ -141,6 +144,7 @@ struct RichTextEditor: NSViewRepresentable {
         // The older text system, whose lists keep their bullets in the text, where RichText expects them.
         let layout = NSLayoutManager(), box = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         box.widthTracksTextView = true
+        context.coordinator.storage.setAttributedString(text)
         context.coordinator.storage.addLayoutManager(layout)
         layout.addTextContainer(box)
         let v = TextView(frame: .zero, textContainer: box)
@@ -169,15 +173,9 @@ struct RichTextEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        let c = context.coordinator
-        c.parent = self
+        context.coordinator.parent = self
         guard let v = scroll.documentView as? TextView else { return }
         v.attach = attach
-        if c.shown !== text {
-            c.shown = text
-            c.storage.setAttributedString(text)
-            v.setSelectedRange(NSRange(location: 0, length: 0))
-        }
     }
 }
 
@@ -198,6 +196,7 @@ struct FormatButtons: View {
             VLine()
             Button { controller.editLink() } label: { Label("Link", systemImage: "link") }
                 .keyboardShortcut("k").help("Add or change a link").accessibilityLabel("Link")
+                .accessibilityAddTraits(s.link == nil ? [] : .isSelected)
                 .background(s.link == nil ? .clear : Style.on, in: .rect(cornerRadius: Style.radius))
             button("Remove Formatting", "eraser", false) { RichTextEditing.clear($0) }
         }

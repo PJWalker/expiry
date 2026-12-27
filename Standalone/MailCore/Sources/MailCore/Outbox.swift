@@ -167,9 +167,9 @@ public enum SendTime {
             calendar.date(byAdding: .day, value: days, to: now).flatMap { calendar.date(bySettingHour: hour, minute: 0, second: 0, of: $0) }
         }
         var out: [(String, Date)] = []
-        if let d = at(21, daysFromNow: 0), d.timeIntervalSince(now) > 1800 { out.append(("Tonight", d)) }
         // Just after midnight, "tomorrow morning" would be ambiguous.
         if calendar.component(.hour, from: now) < 5, let d = at(8, daysFromNow: 0) { out.append(("This Morning", d)) }
+        if let d = at(21, daysFromNow: 0), d.timeIntervalSince(now) > 1800 { out.append(("Tonight", d)) }
         if let d = at(8, daysFromNow: 1) { out.append(("Tomorrow Morning", d)) }
         let toMonday = (9 - calendar.component(.weekday, from: now)) % 7   // Sunday is 1
         if toMonday != 1, let d = at(8, daysFromNow: toMonday == 0 ? 7 : toMonday) { out.append(("Monday Morning", d)) }

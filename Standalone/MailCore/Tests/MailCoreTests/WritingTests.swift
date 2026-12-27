@@ -232,6 +232,7 @@ final class RichTextTests: XCTestCase {
         XCTAssertEqual(titles(6, 10), ["Tonight", "Tomorrow Morning", "Monday Morning"])   // Wednesday
         XCTAssertEqual(titles(3, 22), ["Tomorrow Morning"])                                // Sunday: tomorrow is Monday
         XCTAssertEqual(titles(4, 22), ["Tomorrow Morning", "Monday Morning"])              // Monday
+        XCTAssertEqual(titles(6, 1), ["This Morning", "Tonight", "Tomorrow Morning", "Monday Morning"])
         XCTAssertTrue(SendTime.suggestions(now: clock.now, calendar: cal).allSatisfy { $0.date > clock.now })
     }
 }

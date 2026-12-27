@@ -24,7 +24,7 @@ struct Prompt: Identifiable {
     let id = UUID()
     var kind: Kind
     var conversations: [Conversation]
-    /// The row of the message list it points at.
+    /// The row of the message list, or the message's header, that it points at.
     var row: String
 }
 
@@ -87,6 +87,8 @@ final class AppModel {
     var searchRequests = 0
     /// Where the message list is in the window. The search field lines up with it.
     var listColumn = CGRect.zero
+    let toolbarItems = ToolbarItems()
+    let actions = MessageActions()
     var prompt: Prompt?
     let finder = MessageFinder()
     /// Messages whose remote images the user asked for.
@@ -160,8 +162,10 @@ final class AppModel {
 
     func close(_ n: Notice) { notices.removeAll { $0.id == n.id } }
 
-    func ask(_ kind: Prompt.Kind, _ cs: [Conversation]) {
+    /// - anchor: the header it was asked from, if it wasn't the message list.
+    func ask(_ kind: Prompt.Kind, _ cs: [Conversation], from anchor: String? = nil) {
         guard let first = cs.first else { return }
+        if let anchor { prompt = Prompt(kind: kind, conversations: cs, row: anchor); return }
         let group = groups.first { $0.conversations.contains { $0.id == first.id } }
         prompt = Prompt(kind: kind, conversations: cs, row: group.flatMap { hasHeading($0) && !isOpen($0) ? $0.id : nil } ?? first.id)
     }
@@ -493,7 +497,9 @@ final class AppModel {
 
     /// Selects the next conversation when the selected ones leave the list, as Mail does.
     private func leaving(_ cs: [Conversation], _ action: () -> Void) {
-        let members = Set(cs.map(\.id))
+        // A conversation goes too when each message that put it in the list does.
+        let gone = Set(cs.flatMap(\.messages).map(\.id))
+        let members = Set(cs.map(\.id)).union(conversations.filter { $0.matching.allSatisfy { gone.contains($0.id) } }.map(\.id))
         let whole = groups.filter { hasHeading($0) && $0.conversations.allSatisfy { members.contains($0.id) } }.map(\.id)
         let ids = members.union(whole)
         let wasSelected = !selection.isDisjoint(with: ids)

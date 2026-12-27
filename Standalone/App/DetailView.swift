@@ -155,8 +155,9 @@ private struct WindowPosition: NSViewRepresentable {
         }
 
         private func measure() {
-            // The customisation sheet shows copies of the items. Where those are says nothing about the toolbar.
-            guard let window, window.sheetParent == nil, !window.isSheet else { return }
+            // To draw the customisation sheet, macOS puts copies of the items into hidden windows of its own. They share
+            // this item's state, so where they are must not count. In full screen the real toolbar has its own window too.
+            guard let window, window.toolbar != nil || window.className.contains("FullScreen") else { return }
             let x = convert(bounds, to: nil).minX
             if let last, abs(last - x) < 0.5 { return }
             last = x

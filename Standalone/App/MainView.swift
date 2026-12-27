@@ -636,9 +636,15 @@ struct PromptView: View {
     @Environment(\.dismiss) private var dismiss
     let prompt: Prompt
     @State private var date = Calendar.current.startOfDay(for: .now).addingTimeInterval(86_400)
-    @State private var calendarWidth: CGFloat = 140
+    /// Starts close to its real width, so the popover doesn't change size as it opens.
+    @State private var calendarWidth: CGFloat
     @State private var name = ""
     @FocusState private var isNaming: Bool
+
+    init(prompt: Prompt) {
+        self.prompt = prompt
+        _calendarWidth = State(initialValue: prompt.kind == .snooze ? 276 : 139)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -651,8 +657,8 @@ struct PromptView: View {
                     .datePickerStyle(.graphical).labelsHidden()
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { calendarWidth = $0 }
                 // As wide as the calendar, not the other way around.
-                Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
-                    .frame(width: calendarWidth, alignment: .leading)
+                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .frame(width: calendarWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()

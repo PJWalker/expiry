@@ -7,7 +7,6 @@ import SwiftUI
 final class EditorController {
     @ObservationIgnored fileprivate(set) weak var view: NSTextView?
     fileprivate(set) var state = RichTextEditing.State()
-    var asksForLink = false
 
     func perform(_ action: (NSTextView) -> Void) {
         guard let view else { return }
@@ -160,9 +159,9 @@ struct RichTextEditor: NSViewRepresentable {
 }
 
 /// The formatting buttons: in a message's toolbar, and above the text in Settings.
-/// The view with the text needs `linkPrompt` as well.
 struct FormatButtons: View {
     let controller: EditorController
+    @State private var editsLink = false
 
     var body: some View {
         let s = controller.state
@@ -175,9 +174,10 @@ struct FormatButtons: View {
             button("Bulleted List", "list.bullet", s.bullets) { RichTextEditing.toggleList($0, numbered: false) }
             button("Numbered List", "list.number", s.numbers) { RichTextEditing.toggleList($0, numbered: true) }
             VLine()
-            Button { controller.asksForLink = true } label: { Label("Link", systemImage: "link") }
+            Button { editsLink.toggle() } label: { Label("Link", systemImage: "link") }
                 .keyboardShortcut("k").help("Add or change a link").accessibilityLabel("Link")
                 .background(s.link == nil ? .clear : Style.on, in: .rect(cornerRadius: Style.radius))
+                .popover(isPresented: $editsLink, arrowEdge: .bottom) { LinkEditor(controller: controller, link: s.link ?? "", hasLink: s.link != nil) }
             button("Remove Formatting", "eraser", false) { RichTextEditing.clear($0) }
         }
         .buttonStyle(FlatButtonStyle())
@@ -195,24 +195,33 @@ struct FormatButtons: View {
     }
 }
 
-extension View {
-    /// Asks where a link should lead. On the content, because alerts don't belong to a toolbar.
-    func linkPrompt(_ controller: EditorController) -> some View { modifier(LinkPrompt(controller: controller)) }
-}
+/// Where a link leads. Return sets it, Escape closes it.
+private struct LinkEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let controller: EditorController
+    @State var link: String
+    let hasLink: Bool
+    @State private var isBad = false
+    @FocusState private var isFocused: Bool
 
-private struct LinkPrompt: ViewModifier {
-    @Bindable var controller: EditorController
-    @State private var link = ""
-    @State private var isBadLink = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Link", text: $link, prompt: Text("example.com")).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 240)
+                    .focused($isFocused).onSubmit { set(link) }
+                Button(hasLink ? "Change" : "Add") { set(link) }.disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
+                if hasLink { Button("Remove") { set("") } }
+            }
+            if isBad { Text("That isn't a web or email address.").font(.system(size: 11)).foregroundStyle(.red) }
+        }
+        .padding(12)
+        .onAppear { isFocused = true }
+        .onChange(of: link) { isBad = false }
+    }
 
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: controller.asksForLink) { if controller.asksForLink { link = controller.state.link ?? "" } }
-            .alert("Link", isPresented: $controller.asksForLink) {
-                TextField("example.com", text: $link)
-                Button("OK") { controller.perform { isBadLink = !RichTextEditing.setLink($0, link) } }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Leave it empty to remove the link.") }
-            .alert("That isn't a web or email address.", isPresented: $isBadLink) { Button("OK", role: .cancel) {} }
+    private func set(_ address: String) {
+        var isSet = false
+        controller.perform { isSet = RichTextEditing.setLink($0, address) }
+        if isSet { dismiss() } else { isBad = true; isFocused = true }
     }
 }

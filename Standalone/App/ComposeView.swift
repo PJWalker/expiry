@@ -81,7 +81,6 @@ struct ComposeView: View {
         }
         .navigationTitle(d.wrappedValue.message.subject.isEmpty ? "New Message" : d.wrappedValue.message.subject)
         .background(Style.content)
-        .linkPrompt(editor)
         .frame(minWidth: 560, minHeight: 300)   // narrower, the toolbar would hide some buttons
         .toolbar {
             ToolbarItem(placement: .navigation) { FormatButtons(controller: editor) }

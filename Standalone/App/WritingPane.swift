@@ -91,7 +91,6 @@ private struct StoredTextEditor: View {
             HLine()
             RichTextEditor(text: $text, controller: controller, label: label).background(Style.content)
         }
-        .linkPrompt(controller)
         .onChange(of: text) { html = RichText.html(text) }
     }
 }

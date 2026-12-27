@@ -35,13 +35,27 @@ They only decide when there is clear evidence. The first that fits wins.
 - A per-sender setting or a rule of yours always wins. Choose "Let the model decide" to skip the built-in rules.
 
 ### Details
-- **Handled mail never expires**: archived, flagged, or given a due date.
+- **Handled mail never expires**: archived, flagged, given a due date, or snoozed.
 - Expired mail is archived, never deleted. **Expired** in the sidebar lists it, and moving a message back to the Inbox keeps it there.
 - A newer message can replace older ones from the same sender, such as delivery updates.
 - You can override any message (toolbar, Message menu or right-click), any sender, or anything a rule matches. Decisions are logged in Settings.
 - Mail that was in the Inbox before you added the account is left alone until you choose Settings > Expiry > Assess Existing Inbox.
 - A message stays at least 24 hours after the app first assesses it. The exception is mail replaced by a newer message, which goes at once, unless it was there before you added the account.
-- It runs only while the app is open. Closing the window is fine; quitting isn't.
+- It runs only while the app is open. Closing the window is fine; quitting isn't. Settings > General > Open at Login keeps it running after a restart.
+
+### Snoozing
+Snooze (toolbar, Message menu or right-click) hides a conversation from the Inbox until a time you choose. It then comes back at the top, unread, with a notification, and won't expire for at least another day. A new answer brings it back early. **Snoozed** in the sidebar lists what's hidden. Only this app hides it: other mail apps still show it in the Inbox.
+
+### Unsubscribing
+Mail from a mailing list has an Unsubscribe link above its text, and says so once three or more of the sender's messages have expired. The app uses the first of these that the sender offers and confirms:
+1. A one-click request ([RFC 8058](https://www.rfc-editor.org/rfc/rfc8058)), without cookies or a web page.
+2. An email from your address.
+3. The sender's web page, opened in your browser.
+
+It isn't offered in Junk, where answering only confirms that someone reads the mail.
+
+### Notifications
+Fleeting mail arrives without an alert, except sign-in codes and links. Both can be changed in Settings > General. Alerts wait until a message has been judged, for a minute at most. They have Reply and Archive buttons, and a click opens the message.
 
 ## Accounts
 Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add several and they share one Inbox.
@@ -53,7 +67,7 @@ Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add se
 Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
-⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–8 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
 The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
 
@@ -84,7 +98,7 @@ Remote images are blocked until you ask for them, and scripts in messages never 
 ## Not there yet
 - Pictures can't be placed inside the text: pasted or dropped ones become attachments. Quoted and forwarded messages lose their formatting.
 - Scheduled messages, signatures and templates are only on this Mac.
-- Due dates and expiry decisions stay on this Mac. They don't sync.
+- Due dates, snoozing and expiry decisions stay on this Mac. They don't sync.
 - The first download covers 90 days, plus everything flagged or still in the Inbox (up to 2,000). "Load Older Mail" goes back further, and pressing Return in the search field searches the server.
 
 ## Build

@@ -67,7 +67,7 @@ Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add se
 Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
-⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–8 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
+⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌘K link, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–8 mailboxes, ⌘Z undo, ⌥⌘F search, ⌘F find in messages, ⌘G and ⇧⌘G next and previous match, ⌘P print. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
 
 The list is grouped by sender, with the sender of the newest message first. The View menu and the toolbar's drop-down also group by date, label, account or expiry, and sort by newest, oldest, sender, subject, unread or expiring soonest.
 
@@ -85,7 +85,26 @@ Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it,
 
 The Dock icon shows the unread messages in the Inboxes of all accounts: up to three as a stack of their senders' pictures, the newest on top, and more than that as a number. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 
-Remote images are blocked until you ask for them, and scripts in messages never run.
+Remote images are blocked until you ask for them, and scripts in messages never run. Printing leaves them out too, unless you've loaded them.
+
+## Search
+Type words, or filters as in Gmail. The magnifying glass lists the common ones. Everything must match, `-` in front means "not", and quotes keep words together.
+
+| Filter | Finds |
+|---|---|
+| `from:maya` `to:sam` `subject:dinner` | that person (`to:` includes Cc) or subject |
+| `has:attachment` `is:unread` `is:read` `is:flagged` | what it says |
+| `in:sent` `label:travel` | a mailbox, label or folder |
+| `after:2026-12-01` `before:2026-12-24` | from that day on, or before it |
+| `newer_than:7d` `older_than:1y` | an age in days, weeks (`w`), months (`m`) or years |
+
+Results on this Mac show as you type. They look at subjects, people and the start of the text; press Return to have the server search whole messages. On Gmail, `filename:`, `larger:`, `smaller:`, `list:` and `category:` work too, after Return. Other servers can't search for attachments exactly, so `has:attachment` may include a few messages without one there.
+
+## Reading
+- **Attachments**: click one for Quick Look. Right-click to open it, or to save it or all of them to Downloads.
+- **Invitations** show the event, with Accept, Maybe and Decline. Your answer is mailed to the organizer. It isn't added to a calendar: use Open in Calendar for that.
+- **Find in messages** covers every message in the pane, and opens the closed ones.
+- **Summarize**, under the subject of a conversation with several messages, uses Apple's on-device model. Nothing is sent anywhere. For a very long conversation it reads mostly the newest messages.
 
 ## Writing
 - **Undo send**: a message is held back for 10 seconds. Choose Undo at the bottom of the sidebar, press ⌘Z in the main window, or use the Message menu. Settings > Writing changes the time or turns it off.

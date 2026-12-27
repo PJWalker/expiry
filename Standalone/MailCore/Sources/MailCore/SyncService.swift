@@ -216,14 +216,13 @@ public actor SyncService {
 
     private func search(_ c: IMAPClient, _ text: String, _ limit: Int) async throws -> Set<String> {
         var rows = Set<String>()
+        let query = SearchQuery(text)
+        guard !query.isEmpty else { return rows }
+        let criteria: [IMAPClient.Part] = c.isGmail ? [.text("X-GM-RAW "), .literal(Data(query.gmail.utf8))] : query.imap
         // Some servers refuse CHARSET, so it's sent only when needed.
-        let charset = text.utf8.allSatisfy { $0 < 128 } ? "" : "CHARSET UTF-8 "
-        for box in mailboxesToSync(everything: true) {
-            // A literal carries any characters.
-            let criteria: [IMAPClient.Part] = c.isGmail
-                ? [.text(charset + "X-GM-RAW "), .literal(Data(text.utf8))]
-                : [.text(charset + "TEXT "), .literal(Data(text.utf8))]
-            let found = try await c.search(box.path, criteria)
+        let charset: [IMAPClient.Part] = text.utf8.allSatisfy { $0 < 128 } ? [] : [.text("CHARSET UTF-8 ")]
+        for box in mailboxesToSync(everything: true) where c.isGmail || query.includesFolder(Label.of(box)) {
+            let found = try await c.search(box.path, charset + criteria)
             let known = store.knownUIDs(account.id, box.path)
             _ = try await fetchNew(c, box, Array(found.filter { !known.contains($0) }.sorted(by: >).prefix(limit)))
             rows.formUnion(store.rows(account.id, box.path, uids: found))
@@ -338,9 +337,22 @@ public actor SyncService {
     // MARK: Sending mail
 
     public func send(_ message: OutgoingMessage, replyingTo: String? = nil, replacingDraft: String? = nil) async throws {
-        let data = message.encoded()
+        try await send(message.encoded(), to: message.recipients, replyingTo: replyingTo, replacingDraft: replacingDraft)
+    }
+
+    /// Tells the organizer whether the user is coming.
+    public func respond(to invitation: Invitation, _ response: Invitation.Response, in message: String) async throws {
+        let own = Set(store.accounts.map { $0.address.email.lowercased() })
+        guard let reply = invitation.reply(response, from: account.address, own: own) else {
+            throw MailError.missing("This invitation doesn't say whom to answer.")
+        }
+        try await send(reply.data, to: [reply.to])
+        store.update(where: { $0.id == message }) { $0.inviteResponse = response }
+    }
+
+    private func send(_ data: Data, to recipients: [Address], replyingTo: String? = nil, replacingDraft: String? = nil) async throws {
         try await SMTPClient(transport: try makeTransport(account.smtp), security: account.smtp.security)
-            .send(data, from: account.address.email, to: message.recipients.map(\.email), user: account.username, password: try password())
+            .send(data, from: account.address.email, to: recipients.map(\.email), user: account.username, password: try password())
         // The mail is out. Nothing below may look like a failed send, or it would be sent twice.
         if let replyingTo { store.setAnswered(replyingTo) }
         if let replacingDraft { store.trash([replacingDraft]) }

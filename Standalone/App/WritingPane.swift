@@ -87,10 +87,11 @@ private struct StoredTextEditor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            FormatBar(controller: controller)
+            HStack { FormatButtons(controller: controller); Spacer() }.padding(.horizontal, 10).padding(.vertical, 3)
             HLine()
             RichTextEditor(text: $text, controller: controller, label: label).background(Style.content)
         }
+        .linkPrompt(controller)
         .onChange(of: text) { html = RichText.html(text) }
     }
 }

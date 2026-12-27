@@ -16,7 +16,6 @@ struct ComposeView: View {
     @State private var picksTime = false
     @State private var namesTemplate = false
     @State private var templateName = ""
-    @AppStorage("showsFormatBar") private var showsFormatBar = true
     @FocusState private var focus: Field?
     enum Field { case to, cc, bcc, subject }
 
@@ -67,10 +66,6 @@ struct ComposeView: View {
                 }
             }
             .padding(.horizontal, 14)
-            if showsFormatBar {
-                FormatBar(controller: editor)
-                HLine()
-            }
             // The insertion point goes above the signature and the quoted text, as in Mail.
             RichTextEditor(text: d.text, controller: editor, startsFocused: !d.wrappedValue.to.isEmpty, attach: attach)
             if !d.wrappedValue.message.attachments.isEmpty {
@@ -86,7 +81,11 @@ struct ComposeView: View {
         }
         .navigationTitle(d.wrappedValue.message.subject.isEmpty ? "New Message" : d.wrappedValue.message.subject)
         .background(Style.content)
+        .linkPrompt(editor)
+        .frame(minWidth: 560, minHeight: 300)   // narrower, the toolbar would hide some buttons
         .toolbar {
+            ToolbarItem(placement: .navigation) { FormatButtons(controller: editor) }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .primaryAction) { tools(d.wrappedValue) }
                 .sharedBackgroundVisibility(.hidden)
         }
@@ -111,8 +110,6 @@ struct ComposeView: View {
     private func tools(_ d: ComposeDraft) -> some View {
         let isAddressed = !(d.to + d.cc + d.bcc).trimmingCharacters(in: .whitespaces).isEmpty
         return HStack(spacing: 1) {
-            Button { showsFormatBar.toggle() } label: { Label("Format", systemImage: "textformat") }
-                .help("Show or hide formatting").accessibilityLabel("Show or hide formatting")
             FlatMenu(title: "Templates", icon: "doc.text") {
                 ForEach(model.writing.templates) { t in Button(t.name.isEmpty ? "Untitled" : t.name) { insert(t) } }
                 if !model.writing.templates.isEmpty { Divider() }

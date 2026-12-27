@@ -7,6 +7,7 @@ import SwiftUI
 final class EditorController {
     @ObservationIgnored fileprivate(set) weak var view: NSTextView?
     fileprivate(set) var state = RichTextEditing.State()
+    var asksForLink = false
 
     func perform(_ action: (NSTextView) -> Void) {
         guard let view else { return }
@@ -158,12 +159,10 @@ struct RichTextEditor: NSViewRepresentable {
     }
 }
 
-/// One slim row of formatting buttons.
-struct FormatBar: View {
+/// The formatting buttons: in a message's toolbar, and above the text in Settings.
+/// The view with the text needs `linkPrompt` as well.
+struct FormatButtons: View {
     let controller: EditorController
-    @State private var asksForLink = false
-    @State private var link = ""
-    @State private var isBadLink = false
 
     var body: some View {
         let s = controller.state
@@ -176,20 +175,13 @@ struct FormatBar: View {
             button("Bulleted List", "list.bullet", s.bullets) { RichTextEditing.toggleList($0, numbered: false) }
             button("Numbered List", "list.number", s.numbers) { RichTextEditing.toggleList($0, numbered: true) }
             VLine()
-            Button { link = s.link ?? ""; asksForLink = true } label: { Label("Link", systemImage: "link") }
+            Button { controller.asksForLink = true } label: { Label("Link", systemImage: "link") }
                 .keyboardShortcut("k").help("Add or change a link").accessibilityLabel("Link")
                 .background(s.link == nil ? .clear : Style.on, in: .rect(cornerRadius: Style.radius))
             button("Remove Formatting", "eraser", false) { RichTextEditing.clear($0) }
-            Spacer()
         }
         .buttonStyle(FlatButtonStyle())
-        .padding(.horizontal, 10).padding(.vertical, 3)
-        .alert("Link", isPresented: $asksForLink) {
-            TextField("example.com", text: $link)
-            Button("OK") { controller.perform { isBadLink = !RichTextEditing.setLink($0, link) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Leave it empty to remove the link.") }
-        .alert("That isn't a web or email address.", isPresented: $isBadLink) { Button("OK", role: .cancel) {} }
+        .accessibilityElement(children: .contain)
     }
 
     private func button(_ title: String, _ icon: String, _ isOn: Bool, _ action: @escaping (NSTextView) -> Void) -> some View {
@@ -200,5 +192,27 @@ struct FormatBar: View {
 
     private struct VLine: View {
         var body: some View { Rectangle().fill(Style.line).frame(width: 1, height: 14).padding(.horizontal, 5) }
+    }
+}
+
+extension View {
+    /// Asks where a link should lead. On the content, because alerts don't belong to a toolbar.
+    func linkPrompt(_ controller: EditorController) -> some View { modifier(LinkPrompt(controller: controller)) }
+}
+
+private struct LinkPrompt: ViewModifier {
+    @Bindable var controller: EditorController
+    @State private var link = ""
+    @State private var isBadLink = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: controller.asksForLink) { if controller.asksForLink { link = controller.state.link ?? "" } }
+            .alert("Link", isPresented: $controller.asksForLink) {
+                TextField("example.com", text: $link)
+                Button("OK") { controller.perform { isBadLink = !RichTextEditing.setLink($0, link) } }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Leave it empty to remove the link.") }
+            .alert("That isn't a web or email address.", isPresented: $isBadLink) { Button("OK", role: .cancel) {} }
     }
 }

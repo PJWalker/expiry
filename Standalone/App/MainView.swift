@@ -14,15 +14,17 @@ struct MainView: View {
         @Bindable var model = model
         GeometryReader { window in
             let top = window.safeAreaInsets.top
+            // Whole points, or the lines between the columns blur and don't meet their ends in the toolbar.
+            let sidebar = sidebarWidth.rounded()
             // In a narrow window the list gives way, so the message stays readable.
-            let widest = min(560, max(260, window.size.width - sidebarWidth - 325))
-            let list = min(listWidth, widest)
+            let widest = min(560, max(260, window.size.width - sidebar - 325))
+            let list = min(listWidth, widest).rounded(.down)
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SidebarView()
                     ActivityView(showsAddAccount: $showsAddAccount)
                 }
-                .frame(width: sidebarWidth).background(Style.sidebar)
+                .frame(width: sidebar).background(Style.sidebar)
                 .modifier(ToolbarFade(height: top, color: Style.sidebar))
                 ColumnDivider(width: $sidebarWidth, range: 185...320).ignoresSafeArea(edges: .top)
                 ConversationListView().frame(width: list).background(Style.content)
@@ -32,7 +34,7 @@ struct MainView: View {
                 DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
                     .modifier(ToolbarFade(height: top, color: Style.content))
             }
-            .background { ToolbarBlur(height: top, lines: [sidebarWidth, sidebarWidth + 1 + list]) }
+            .background { ToolbarBlur(height: top, lines: [sidebar, sidebar + 1 + list]) }
         }
         .navigationTitle(model.placeTitle)
         .toolbar(id: "mail") { MailToolbar() }

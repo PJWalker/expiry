@@ -665,7 +665,7 @@ final class AppModel {
 
     func summarize(_ c: Conversation) async throws {
         let messages = c.messages.filter { !$0.labels.contains(Label.drafts) }.map { m in
-            (from: ownAddresses.contains(m.from.email.lowercased()) ? "Me" : m.from.display,
+            (from: ownAddresses.contains(m.from.email.lowercased()) ? "You" : m.from.display,
              date: m.received.formatted(date: .abbreviated, time: .shortened), text: store.text(of: m, limit: 20_000))
         }
         summaries[summaryKey(c)] = try await Summarizer.summarize(messages, subject: c.subject)

@@ -8,12 +8,14 @@ final class MessageFinder {
     private struct Match { let view: WKWebView; let index: Int }
 
     private(set) var isShown = false
-    var text = "" { didSet { if text != oldValue { search(after: .milliseconds(150)) } } }
+    var text = "" { didSet { if text != oldValue { hasStepped = false; search(after: .milliseconds(150)) } } }
     /// Goes up when the field should take the keyboard.
     private(set) var focusRequests = 0
     private(set) var count = 0
     /// From 1, or 0 without a match.
     private(set) var position = 0
+    /// The user has moved from the first match. Until then, a message that loads above it can bring a new first one.
+    @ObservationIgnored private var hasStepped = false
     @ObservationIgnored private var matches: [Match] = []
     @ObservationIgnored private let views = NSHashTable<WKWebView>.weakObjects()
     @ObservationIgnored private var running: Task<Void, Never>?
@@ -40,6 +42,7 @@ final class MessageFinder {
 
     func step(_ by: Int) {
         guard isShown, !matches.isEmpty else { return isShown ? NSSound.beep() : show() }
+        hasStepped = true
         position = (position - 1 + by + matches.count) % matches.count + 1
         Task { await reveal() }
     }
@@ -62,7 +65,7 @@ final class MessageFinder {
             let old = matches.indices.contains(position - 1) ? matches[position - 1] : nil
             matches = found
             count = found.count
-            let kept = staysPut ? old.flatMap { o in found.firstIndex { $0.view === o.view && $0.index == o.index } } : nil
+            let kept = staysPut && hasStepped ? old.flatMap { o in found.firstIndex { $0.view === o.view && $0.index == o.index } } : nil
             position = found.isEmpty ? 0 : (kept ?? 0) + 1
             await reveal(scrolls: kept == nil)
         }

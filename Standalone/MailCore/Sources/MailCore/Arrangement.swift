@@ -36,10 +36,10 @@ public struct ConversationGroup: Identifiable, Hashable, Sendable {
     public var conversations: [Conversation]
 
     public var unread: Int { conversations.filter(\.isUnread).count }
-    public var newest: Date { conversations.map(\.latest.received).max() ?? .distantPast }
+    public var newest: Date { conversations.map(\.arrived).max() ?? .distantPast }
     /// The newest conversations, whatever the list is sorted by.
     public func mostRecent(_ count: Int) -> [Conversation] {
-        Array(conversations.sorted { ($0.latest.received, $0.id) > ($1.latest.received, $1.id) }.prefix(count))
+        Array(conversations.sorted { ($0.arrived, $0.id) > ($1.arrived, $1.id) }.prefix(count))
     }
 }
 
@@ -100,7 +100,7 @@ public struct Arrangement: Sendable {
     }
 
     private func sorted(_ cs: [Conversation]) -> [Conversation] {
-        func newer(_ a: Conversation, _ b: Conversation) -> Bool { (a.latest.received, a.id) > (b.latest.received, b.id) }
+        func newer(_ a: Conversation, _ b: Conversation) -> Bool { (a.arrived, a.id) > (b.arrived, b.id) }
         /// Sorts by text, then newest first. The text is worked out once per conversation.
         func byText(_ text: (Conversation) -> String) -> [Conversation] {
             cs.map { ($0, text($0)) }.sorted { a, b in
@@ -139,7 +139,7 @@ public struct Arrangement: Sendable {
             let days = at.timeIntervalSince(now) / 86_400
             return days <= 1 ? ("day", "Within a Day", 0) : days <= 7 ? ("week", "Within a Week", 1) : ("later", "Later", 2)
         case .date:
-            let d = c.latest.received
+            let d = c.arrived
             let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: d), to: calendar.startOfDay(for: now)).day ?? 0
             if days <= 0 { return ("today", "Today", 0) }
             if days == 1 { return ("yesterday", "Yesterday", 1) }

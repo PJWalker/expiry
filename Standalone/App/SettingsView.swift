@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
     var body: some View {
         TabView {
+            Tab("General", systemImage: "gearshape") { GeneralPane() }
             Tab("Accounts", systemImage: "at") { AccountsPane() }
             Tab("Expiry", systemImage: "hourglass") { ExpiryPane() }
             Tab("Senders", systemImage: "person.2") { SendersPane() }
@@ -37,7 +38,7 @@ private struct AccountsPane: View {
         .sheet(isPresented: $adding) { AddAccountView() }
         .confirmationDialog("Remove “\(removing?.label ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Remove", role: .destructive) { if let removing { model.remove(removing) } }
-        } message: { Text("Its mail stays on the server. Due dates and expiry decisions are kept only on this Mac and will be lost.") }
+        } message: { Text("Its mail stays on the server. Due dates, snoozing and expiry decisions are kept only on this Mac and will be lost.") }
     }
 }
 

@@ -26,18 +26,18 @@ final class Avatars {
     init(directory: URL, isDemo: Bool) {
         self.isDemo = isDemo
         folder = directory.appendingPathComponent("Pictures", isDirectory: true)
-        loader = LogoLoader(folder: directory.appendingPathComponent("Logos", isDirectory: true))
+        loader = LogoLoader(folder: directory.appendingPathComponent("Round Logos", isDirectory: true))
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for f in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
             if let email = f.deletingPathExtension().lastPathComponent.removingPercentEncoding { chosen[email] = NSImage(contentsOf: f) }
         }
     }
 
-    func picture(of email: String, allowsLogo: Bool) -> (image: NSImage, isLogo: Bool)? {
+    func picture(of email: String, allowsLogo: Bool) -> NSImage? {
         let email = email.lowercased()
-        if let i = chosen[email] ?? people[email] { return (i, false) }
-        guard allowsLogo, let d = SenderIdentity.organisation(email), let i = logos[d] else { return nil }
-        return (i, true)
+        if let i = chosen[email] ?? people[email] { return i }
+        guard allowsLogo, let d = SenderIdentity.organisation(email) else { return nil }
+        return logos[d]
     }
 
     func hasChosen(_ email: String) -> Bool { chosen[email.lowercased()] != nil }
@@ -209,32 +209,48 @@ actor LogoLoader {
         let wide = isPhoto ? ratio < 1 : ratio >= 1
         let size = wide ? NSSize(width: full, height: full / ratio) : NSSize(width: full * ratio, height: full)
         NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = context
         context.imageInterpolation = .high
-        image.draw(in: NSRect(x: (full - size.width) / 2, y: (full - size.height) / 2, width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: 1)
-        // A white logo made for a dark page wouldn't show on white.
-        context.flushGraphics()
-        if !isPhoto, isWhite(rep) {
-            NSColor(white: 0.2, alpha: 1).setFill()
-            NSRect(x: 0, y: 0, width: full, height: full).fill(using: .destinationOver)
+        func draw(inset: CGFloat) {
+            let scale = 1 - 2 * inset, w = size.width * scale, h = size.height * scale
+            image.draw(in: NSRect(x: (full - w) / 2, y: (full - h) / 2, width: w, height: h), from: .zero, operation: .sourceOver, fraction: 1)
         }
-        NSGraphicsContext.restoreGraphicsState()
+        draw(inset: 0)
+        if !isPhoto {
+            // Shown in a circle, so a logo needs room around it, in the colour it already stands on.
+            context.flushGraphics()
+            let (plate, inset) = surroundings(of: rep)
+            plate.setFill()
+            NSRect(x: 0, y: 0, width: full, height: full).fill(using: .copy)
+            draw(inset: inset)
+        }
+        context.flushGraphics()
         return rep.representation(using: .png, properties: [:])
     }
 }
 
-private func isWhite(_ rep: NSBitmapImageRep) -> Bool {
-    var seen = 0, white = 0, clear = 0
+/// The colour to put around a logo, and how much room it needs so that a circle doesn't cut it off.
+private func surroundings(of rep: NSBitmapImageRep) -> (NSColor, CGFloat) {
+    let far = rep.pixelsWide - 3
+    let corners = [(2, 2), (far, 2), (2, far), (far, far)].compactMap { rep.colorAt(x: $0.0, y: $0.1) }
+    if let first = corners.first, corners.allSatisfy({ $0.alphaComponent > 0.95 }) {
+        func differs(_ c: NSColor) -> Bool {
+            max(abs(c.redComponent - first.redComponent), abs(c.greenComponent - first.greenComponent), abs(c.blueComponent - first.blueComponent)) > 0.08
+        }
+        // One colour to the edges can go on past them. Anything else, like a gradient, fills the circle as it is.
+        return corners.contains(where: differs) ? (.white, 0) : (first.withAlphaComponent(1), 0.06)
+    }
+    var seen = 0, white = 0
     for x in stride(from: 2, to: rep.pixelsWide, by: 4) {
         for y in stride(from: 2, to: rep.pixelsHigh, by: 4) {
-            guard let c = rep.colorAt(x: x, y: y) else { continue }
-            if c.alphaComponent < 0.5 { clear += 1; continue }
+            guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.5 else { continue }
             seen += 1
             if min(c.redComponent, c.greenComponent, c.blueComponent) > 0.9 { white += 1 }
         }
     }
-    return clear > seen / 4 && white > seen * 9 / 10
+    // A white logo made for a dark page wouldn't show on white.
+    return (white > seen * 9 / 10 ? NSColor(white: 0.2, alpha: 1) : .white, 0.15)
 }
 
 /// Looks up a TXT record with the system's resolver.
@@ -292,23 +308,19 @@ struct AvatarView: View {
     var size: CGFloat = 32
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.2)
         // A logo makes mail look genuine, which junk shouldn't get help with.
         let picture = model.avatars.picture(of: sender.email, allowsLogo: !model.selectionIsJunk)
         Group {
             if let picture {
-                Image(nsImage: picture.image).resizable().interpolation(.high).scaledToFill()
-                    .padding(picture.isLogo ? size * 0.06 : 0)
-                    // Many logos are dark on nothing, made for a white page.
-                    .background(.white)
+                Image(nsImage: picture).resizable().interpolation(.high).scaledToFill()
             } else {
                 Self.colors[SenderIdentity.colorIndex(sender.email, of: Self.colors.count)]
                     .overlay { Text(SenderIdentity.initials(sender)).font(.system(size: size * 0.4, weight: .medium)).foregroundStyle(.white) }
             }
         }
         .frame(width: size, height: size)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(Style.line, lineWidth: picture == nil ? 0 : 0.5) }
+        .clipShape(.circle)
+        .overlay { Circle().strokeBorder(Style.line, lineWidth: picture == nil ? 0 : 0.5) }
         .accessibilityHidden(true)   // the name is always next to it
         .task(id: sender.email + "\(model.avatars.fetchesLogos)") { if !model.selectionIsJunk { await model.avatars.load(sender.email, own: model.ownAddresses) } }
     }

@@ -69,7 +69,7 @@ Logos are fetched from the organisation's own site, once, when its mail first co
 
 Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it, with spaces and separators. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
 
-The Dock icon shows how many unread messages are in the Inboxes of all accounts. The icon is drawn in `Icon.svg`.
+The Dock icon shows how many unread messages are in the Inboxes of all accounts. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.
 

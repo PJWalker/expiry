@@ -1,6 +1,8 @@
 # Generate the Xcode project with: brew install xcodegen && xcodegen
 name: Expiry
 options:
+  fileTypes:
+    icon: {file: true, buildPhase: resources}   # Icon Composer's layered icon is a folder, but one file to Xcode
   bundleIdPrefix: com.example.expiry
   deploymentTarget:
     macOS: "26.0"   # the on-device model needs macOS 26

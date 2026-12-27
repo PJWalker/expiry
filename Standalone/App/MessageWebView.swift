@@ -18,6 +18,8 @@ enum MessageHTML {
         let policy = "default-src 'none'; style-src 'unsafe-inline'\(remote); img-src data:\(remote); font-src data:\(remote); media-src data:\(remote); form-action 'none'; base-uri 'none'"
         let head = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(policy)\">"
         if var html = c.html {
+            // The view is as tall as its content, so content as tall as the view would grow at every resize.
+            html = html.replacingOccurrences(of: #"(?i)([:\s(]\d*\.?\d+)[dls]?vh\b"#, with: "$1px", options: .regularExpression)
             for (id, part) in c.inline where part.type.hasPrefix("image/") {
                 html = html.replacingOccurrences(of: "cid:\(id)", with: "data:\(part.type);base64,\(part.decoded.base64EncodedString())")
             }

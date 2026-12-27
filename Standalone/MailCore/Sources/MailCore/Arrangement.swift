@@ -37,6 +37,10 @@ public struct ConversationGroup: Identifiable, Hashable, Sendable {
 
     public var unread: Int { conversations.filter(\.isUnread).count }
     public var newest: Date { conversations.map(\.latest.received).max() ?? .distantPast }
+    /// The newest conversations, whatever the list is sorted by.
+    public func mostRecent(_ count: Int) -> [Conversation] {
+        Array(conversations.sorted { ($0.latest.received, $0.id) > ($1.latest.received, $1.id) }.prefix(count))
+    }
 }
 
 extension Conversation {

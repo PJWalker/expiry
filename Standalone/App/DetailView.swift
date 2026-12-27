@@ -6,7 +6,9 @@ struct DetailView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let group = model.selectedGroup
         switch model.selected.count {
+        case _ where group != nil: GroupView(group: group!).id(group!.id)
         case 0: Text("No message selected").font(.system(size: 13)).foregroundStyle(.tertiary)
         case 1: ConversationView(conversation: model.selected[0]).id(model.selected[0].id)
         default: Text("\(model.selected.count) conversations selected").font(.system(size: 13)).foregroundStyle(.secondary)
@@ -94,11 +96,81 @@ struct ConversationView: View {
     private func isOpen(_ m: MessageRecord) -> Bool { opened.contains(m.id) || conversation.messages.count == 1 }
 }
 
+/// All the mail of a selected group, opened, in the order of the list.
+struct GroupView: View {
+    @Environment(AppModel.self) private var model
+    let group: ConversationGroup
+    @State private var closed: Set<String> = []
+    /// The order when it was selected. Reading mail can re-sort the list, but shouldn't move what's being read.
+    @State private var order: [String: Int] = [:]
+    /// Messages load when they first come on screen, and then stay. A lazy stack would drop them again
+    /// and get their heights wrong, so mail would jump when scrolling back up.
+    @State private var seen: Set<String> = []
+    @State private var limit = 30
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(group.title).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
+                    Text("\(group.conversations.count) conversations").font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+                ForEach(conversations.prefix(limit)) { c in
+                    HLine()
+                    Text(c.subject).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                    ForEach(c.messages) { m in
+                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id)) {
+                            if closed.remove(m.id) == nil { closed.insert(m.id) }
+                        }
+                        .modifier(ReadWhenSeen(isUnread: !m.seen, appeared: { seen.insert(m.id) }) { model.markRead(m) })
+                    }
+                }
+                if limit < group.conversations.count {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding()
+                        .onScrollVisibilityChange(threshold: 0.01) { if $0 { limit += 30 } }
+                }
+            }
+            .padding(.bottom, 12)
+        }
+        .onAppear { order = Dictionary(group.conversations.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+
+    /// Mail that has arrived since comes first.
+    private var conversations: [Conversation] {
+        group.conversations.enumerated().sorted { (order[$0.element.id] ?? -1, $0.offset) < (order[$1.element.id] ?? -1, $1.offset) }.map(\.element)
+    }
+}
+
+/// Marks a message as read once it has been on screen for a second, so passing over a group leaves it unread.
+private struct ReadWhenSeen: ViewModifier {
+    let isUnread: Bool
+    let appeared: () -> Void
+    let read: () -> Void
+    @State private var isVisible = false
+
+    func body(content: Content) -> some View {
+        content
+            // Low, because a long message never has much of itself on screen.
+            .onScrollVisibilityChange(threshold: 0.001) {
+                isVisible = $0
+                if $0 { appeared() }
+            }
+            .task(id: isVisible) {
+                guard isVisible, isUnread else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { read() }
+            }
+    }
+}
+
 struct MessageCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     let message: MessageRecord
     let isOpen: Bool
+    var loads = true
     let toggle: () -> Void
 
     @State private var content: MIMEPart.Content?
@@ -130,8 +202,8 @@ struct MessageCard: View {
             Button("Reply All") { open(model.reply(to: message, all: true)) }
             Button("Forward") { Task { open(await model.forward(message)) } }
         }
-        .task(id: isOpen) {
-            guard isOpen, content == nil else { return }
+        .task(id: isOpen && loads) {
+            guard isOpen, loads, content == nil else { return }
             do { content = try await model.content(of: message) } catch { problem = error.localizedDescription }
         }
     }
@@ -142,11 +214,11 @@ struct MessageCard: View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 HStack {
-                    Text(message.from.display).font(.system(size: 13, weight: .semibold))
-                    if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).textSelection(.enabled) }
+                    Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
+                    if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
                     Spacer()
                     if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
-                    Text(isOpen ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary)
+                    Text(isOpen ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
                 }
                 if isOpen {
                     Text("To: " + (message.to + message.cc).map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(2)

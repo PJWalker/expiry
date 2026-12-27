@@ -66,7 +66,7 @@ struct OnDeviceAssessor: MessageAssessor {
         return f
     }
 
-    func assess(_ m: MessageRecord, text: String) async throws -> Assessment {
+    func assess(_ m: MessageRecord, text: String, facts: [String]) async throws -> Assessment {
         let session = LanguageModelSession(instructions: """
         You sort incoming email so the user's inbox stays clean. Classify the message and, \
         for dated messages, give the date after which it no longer matters. \
@@ -78,6 +78,7 @@ struct OnDeviceAssessor: MessageAssessor {
         Today is \(day.string(from: Date())). The message was received \(day.string(from: m.received)).
         From: \(m.from.full)
         Subject: \(m.subject)
+        \(facts.isEmpty ? "" : "Checked by the app: " + facts.joined(separator: " "))
 
         \(text)
         """

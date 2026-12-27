@@ -143,8 +143,23 @@ public final class MailStore: @unchecked Sendable {
 
     /// Text for the on-device model: from the whole message if it's here, else from its first part.
     public func text(of m: MessageRecord, limit: Int = 3000) -> String {
-        guard let raw = body(of: m.id) ?? (try? Data(contentsOf: bodyURL(m.id, complete: false))) else { return m.snippet }
-        return String(PlainText.extract(MIMEPart.parse(raw)).prefix(limit))
+        part(of: m).map { String(PlainText.extract($0).prefix(limit)) } ?? m.snippet
+    }
+
+    /// The parsed message, or as much of it as has been downloaded.
+    public func part(of m: MessageRecord) -> MIMEPart? {
+        (body(of: m.id) ?? (try? Data(contentsOf: bodyURL(m.id, complete: false)))).map { MIMEPart.parse($0) }
+    }
+
+    /// Whom the user has written to, and the conversations they have written in (as account|thread).
+    func writtenTo() -> (people: Set<String>, conversations: Set<String>) {
+        var people = Set<String>(), conversations = Set<String>()
+        // By label, not by sender: spam often claims to be from the user.
+        for m in messages(where: { $0.labels.contains(Label.sent) && !$0.labels.contains(Label.drafts) }) {
+            conversations.insert(m.accountID + "|" + m.threadKey)
+            people.formUnion((m.to + m.cc).map { $0.email.lowercased() })
+        }
+        return (people, conversations)
     }
 
     // MARK: Changing messages

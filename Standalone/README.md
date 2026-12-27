@@ -3,7 +3,7 @@
 A native Mac mail app in which mail expires. It works like Mail, is organised like Gmail, and needs neither Mail.app nor the extension in the rest of this repository.
 
 ## Expiry
-New Inbox mail is judged on the Mac by Apple's on-device model:
+New Inbox mail is judged on the Mac: by your own rules first, then by built-in rules, and by Apple's on-device model when no rule is sure:
 
 | Judged | Example | Archived |
 |---|---|---|
@@ -11,6 +11,30 @@ New Inbox mail is judged on the Mac by Apple's on-device model:
 | Until a date | tickets, bookings | at the end of the day after the date |
 | Needs attention | someone waiting for a reply, a bill | never |
 
+### Built-in rules
+They only decide when there is clear evidence. The first that fits wins.
+
+| Order | Evidence | Result |
+|---|---|---|
+| 1 | You've written in the conversation, or to this sender before (not automatic mail; for the sender, not a mailing list either) | never expires |
+| 2 | A payment that will be taken automatically on a stated date | until that date |
+| 3 | A bill with an amount due that isn't zero | never expires |
+| 4 | An attached calendar event that doesn't repeat | until it ends |
+| 5 | A booking, appointment or ticket with a date to come | until that date, or the last of several |
+| 6 | "Action required", a failed payment or delivery, a change to an account's security | never expires |
+| 7 | A one-time code, a link that lasts up to 24 hours, a parcel on its way today or delivered, a request for a review, something live now | 1 day |
+| 8 | Mailing list, with a date to come in the subject | until that date |
+| 9 | Mailing list, with a sales offer in the subject | 1 day |
+| 10 | Anything else | the model decides |
+
+- Being a newsletter is never enough to expire. Neither is being a receipt or a statement.
+- A message with an attached document never gets 1 day from a built-in rule.
+- Dates that don't add up go to the model, such as a wrong weekday, or 05/04/27 without one. So does a mailing list subject about a renewal, a deadline, terms or a vote.
+- When the model decides, it is told what the rules found: whether the mail is automatic or from a list, and the dates in it.
+- The rules read English only. Other mail goes to the model, except for calendar events and people you write to.
+- A per-sender setting or a rule of yours always wins. Choose "Let the model decide" to skip the built-in rules.
+
+### Details
 - **Handled mail never expires**: archived, flagged, or given a due date.
 - Expired mail is archived, never deleted. **Expired** in the sidebar lists it, and moving a message back to the Inbox keeps it there.
 - A newer message can replace older ones from the same sender, such as delivery updates.
@@ -49,7 +73,7 @@ Remote images are blocked until you ask for them, and scripts in messages never 
 brew install xcodegen
 cd Standalone && xcodegen && open Expiry.xcodeproj
 ```
-Run with `--demo` to see it with made-up mail and no account. Needs macOS 26, and Apple Intelligence for the on-device model. Without it, only rules make mail expire.
+Run with `--demo` to see it with made-up mail and no account. Needs macOS 26, and Apple Intelligence for the on-device model. Without it, only your rules and the built-in ones make mail expire.
 
 Tests: `swift test --package-path Standalone/MailCore`. The workflow also runs them against a real IMAP server (Dovecot).
 

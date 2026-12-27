@@ -1,0 +1,98 @@
+name: Standalone app
+on:
+  pull_request:
+    paths: ["Standalone/**", ".github/workflows/standalone.yml"]
+  push:
+    branches: ["main"]
+    paths: ["Standalone/**", ".github/workflows/standalone.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: standalone-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start a local IMAP server
+        run: |
+          brew install --quiet dovecot
+          D=/tmp/dovecot; mkdir -p $D/run $D/state $D/home
+          V=$(dovecot --version | cut -d' ' -f1)
+          cat > $D/dovecot.conf <<EOF
+          dovecot_config_version = $V
+          dovecot_storage_version = $V
+          base_dir = $D/run
+          state_dir = $D/state
+          log_path = $D/log
+          protocols = imap
+          listen = 127.0.0.1
+          ssl = no
+          auth_allow_cleartext = yes
+          default_vsz_limit = unlimited
+          default_internal_user = $(id -un)
+          default_internal_group = $(id -gn)
+          default_login_user = $(id -un)
+          mail_uid = $(id -u)
+          mail_gid = $(id -g)
+          first_valid_uid = 1
+          first_valid_gid = 1
+          mail_driver = maildir
+          mail_home = $D/home/%{user}
+          mail_path = ~/mail
+          passdb static {
+            password = test
+          }
+          userdb static {
+          }
+          service imap-login {
+            chroot =
+            inet_listener imap {
+              port = 11143
+            }
+            inet_listener imaps {
+              port = 0
+            }
+          }
+          service anvil {
+            chroot =
+          }
+          EOF
+          sudo dovecot -c $D/dovecot.conf || (sudo cat $D/log; exit 1)
+          sleep 2
+          nc -w 2 127.0.0.1 11143 </dev/null || (sudo cat $D/log; exit 1)
+      - name: Test the mail engine
+        run: TEST_IMAP=1 TEST_PRESETS=1 swift test --package-path Standalone/MailCore 2>&1 | tail -150
+        shell: bash -eo pipefail {0}
+      - name: Server log
+        if: failure()
+        run: sudo tail -50 /tmp/dovecot/log
+  app:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install --quiet xcodegen
+      - name: Build
+        shell: bash -eo pipefail {0}
+        run: |
+          cd Standalone && xcodegen
+          xcodebuild -project Expiry.xcodeproj -scheme Expiry -destination 'platform=macOS' -derivedDataPath build \
+            CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= build 2>&1 | grep -E 'error:|warning:|BUILD|failed' | sort -u | tail -80
+      - name: Open it with demo mail
+        run: |
+          APP=Standalone/build/Build/Products/Debug/Expiry.app/Contents/MacOS/Expiry
+          "$APP" --demo > /tmp/app.log 2>&1 &
+          PID=$!
+          sleep 20
+          screencapture -x /tmp/window.png || true
+          kill -0 $PID || (cat /tmp/app.log; exit 1)
+          tail -20 /tmp/app.log
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: screenshots
+          path: /tmp/*.png
+          if-no-files-found: ignore

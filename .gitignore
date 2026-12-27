@@ -7,3 +7,7 @@ App/Info.plist
 App/MailExpiry.entitlements
 Extension/Info.plist
 Extension/MailExpiryExtension.entitlements
+Standalone/App/Info.plist
+Standalone/App/Expiry.entitlements
+Standalone/MailCore/.build/
+Standalone/MailCore/.swiftpm/

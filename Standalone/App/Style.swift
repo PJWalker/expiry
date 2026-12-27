@@ -57,7 +57,7 @@ struct FlatMenu<Content: View>: View {
 
     var body: some View {
         Menu { content } label: {
-            // A real label, so the customisation sheet and the overflow menu can name it.
+            // A real label, so VoiceOver can name it.
             Label(title, systemImage: icon).labelStyle(IconAndArrow())
         }
         .menuStyle(.button)
@@ -243,7 +243,7 @@ private struct BlurLayers: NSViewRepresentable {
         private func measure() {
             guard let window, let toolbar = window.toolbar, let items else { return }
             // Without those that don't fit any more and went into the overflow menu.
-            let shown = (toolbar.visibleItems ?? toolbar.items).filter { $0.itemIdentifier.rawValue != "listSpace" }.compactMap(\.view)
+            let shown = (toolbar.visibleItems ?? toolbar.items).compactMap(\.view).filter { first(NothingToBlur.Mark.self, in: $0) == nil }
             let frames = shown.filter { $0.window != nil }.map { v in
                 let r = v.convert(v.bounds, to: nil)
                 return r.minX...r.maxX
@@ -343,6 +343,13 @@ private struct BlurLayers: NSViewRepresentable {
         v.spans = spans
         v.measureSoon()
     }
+}
+
+/// Marks a toolbar item that is only room between others.
+struct NothingToBlur: NSViewRepresentable {
+    final class Mark: NSView {}
+    func makeNSView(context: Context) -> Mark { Mark() }
+    func updateNSView(_ v: Mark, context: Context) {}
 }
 
 /// Turns off the list's own selection drawing and row gaps, so rows can draw the flat one.

@@ -76,8 +76,8 @@ final class MessageFinder {
         let m = matches[position - 1]
         for v in Set(matches.map(\.view)) where v !== m.view { _ = await run(FindScript.show, ["index": -1], in: v) }
         guard let r = await run(FindScript.show, ["index": m.index], in: m.view) as? [Double], r.count == 4, scrolls, let parent = m.view.superview else { return }
-        // The message is as tall as its text, so it's the pane around it that scrolls. Some room keeps it clear of the edges.
-        parent.scrollToVisible(m.view.convert(CGRect(x: 0, y: r[1] - 70, width: 1, height: r[3] + 140), to: parent))
+        // The message is as tall as its text, so it's the pane around it that scrolls. Some room keeps it clear of the edges and of the header.
+        parent.scrollToVisible(m.view.convert(CGRect(x: 0, y: r[1] - 120, width: 1, height: r[3] + 190), to: parent))
     }
 
     private func run(_ script: String, _ arguments: [String: Any], in v: WKWebView) async -> Any? {
@@ -108,7 +108,7 @@ struct FindBar: View {
         .font(.system(size: 13))
         .buttonStyle(FlatButtonStyle(width: 24))
         .padding(.leading, 16).padding(.trailing, 8).padding(.vertical, 4)
-        .background(Style.content)
+        .background(Style.content, ignoresSafeAreaEdges: [])
         .overlay(alignment: .bottom) { HLine() }
         .onAppear { isFocused = true }
         .onChange(of: finder.focusRequests) { isFocused = true }

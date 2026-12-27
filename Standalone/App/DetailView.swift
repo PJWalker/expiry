@@ -4,98 +4,72 @@ import UniformTypeIdentifiers
 
 struct DetailView: View {
     @Environment(AppModel.self) private var model
+    /// The height of the window's toolbar, which has nothing in it above the messages. The subject takes its place.
+    let top: CGFloat
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        content.safeAreaInset(edge: .top, spacing: 0) {
-            if model.finder.isShown, !model.selected.isEmpty, model.selectedGroup != nil || model.selected.count == 1 { FindBar(finder: model.finder) }
+        let cs = model.selected, group = model.selectedGroup, isReading = group != nil || cs.count == 1
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if isReading {
+                    let title = group?.title ?? cs[0].subject
+                    Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(title).accessibilityAddTraits(.isHeader)
+                    if let group { Text("\(group.conversations.count) conversations").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize() }
+                }
+            }
+            .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading).frame(height: top)
+            // The messages go on under it, up to the window's edge.
+            .background(Style.content).zIndex(2)
+            if model.finder.isShown, isReading { FindBar(finder: model.finder).zIndex(2) }
+            Group {
+                if let group {
+                    GroupView(group: group).id(group.id)
+                } else if cs.isEmpty {
+                    Text("No message selected").font(.system(size: 13)).foregroundStyle(.tertiary)
+                } else if cs.count == 1 {
+                    ConversationView(conversation: cs[0]).id(cs[0].id)
+                } else {
+                    VStack(spacing: 10) {
+                        Text("\(cs.count) conversations selected").font(.system(size: 13)).foregroundStyle(.secondary)
+                        ActionBar(conversations: cs, anchor: "selection", width: width - 32).fixedSize(horizontal: !model.actions.isCustomizing, vertical: true)
+                    }.padding(.horizontal, 16)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    @ViewBuilder private var content: some View {
-        let group = model.selectedGroup
-        switch model.selected.count {
-        case _ where group != nil: GroupView(group: group!).id(group!.id)
-        case 0: Text("No message selected").font(.system(size: 13)).foregroundStyle(.tertiary)
-        case 1: ConversationView(conversation: model.selected[0]).id(model.selected[0].id)
-        default: Text("\(model.selected.count) conversations selected").font(.system(size: 13)).foregroundStyle(.secondary)
-        }
+        .ignoresSafeArea(edges: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .overlay(alignment: .bottom) { if model.actions.isCustomizing { ActionPalette(hasOwnBar: cs.isEmpty) } }
     }
 }
 
-/// One slim row of plain icons, which the user can rearrange. Hiding the shared background is what removes the glass capsules.
-struct MailToolbar: CustomizableToolbarContent {
+/// Above the sidebar and the message list only. Hiding the shared background is what removes the glass capsules.
+struct MailToolbar: ToolbarContent {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
 
-    private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
-
-    var body: some CustomizableToolbarContent {
-        let none = model.selected.isEmpty, one = model.selected.count == 1
-        Group {
-            item("refresh", .navigation) {
-                button("Get New Mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
-            }
-            item("compose", .navigation) {
-                button("New Message", "square.and.pencil") { open(model.newDraft()) }.disabled(model.accounts.isEmpty)
-            }
-            // Not a ToolbarSpacer: it would share the free room equally with the one after the search field, and end anywhere.
-            item("listSpace", .navigation) { SpaceToList().environment(model) }
-            // It can be moved but not removed, or the search command would have nowhere to go.
-            item("search", .navigation) { ListAligned { SearchField() }.environment(model) }
-                .customizationBehavior(.reorderable)
+    var body: some ToolbarContent {
+        item {
+            button("Get New Mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
         }
-        // One of each spacer here also puts them in the customisation sheet, where they can be added any number of times.
-        ToolbarSpacer(.flexible, placement: .primaryAction)
-        Group {
-            item("arrange") { FlatMenu(title: "Group and Sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) } }
-            item("archive") { button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox) }
-            item("delete") { button("Delete", "trash") { model.trash() }.disabled(none) }
-            item("junk") { button(model.selectionIsJunk ? "Not Junk" : "Move to Junk", "xmark.bin") { model.junk() }.disabled(none) }
+        item {
+            button("New Message", "square.and.pencil") { if let d = model.newDraft() { openWindow(id: "compose", value: model.open(d)) } }
+                .disabled(model.accounts.isEmpty)
         }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        Group {
-            item("reply") { button("Reply", "arrowshape.turn.up.left") { open(model.reply(all: false)) }.disabled(!one) }
-            item("replyAll") { button("Reply All", "arrowshape.turn.up.left.2") { open(model.reply(all: true)) }.disabled(!one) }
-            item("forward") { button("Forward", "arrowshape.turn.up.right") { Task { open(await model.forward()) } }.disabled(!one) }
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        Group {
-            item("flag") {
-                button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
-            }
-            item("due") { FlatMenu(title: "Due Date", icon: "calendar") { DueMenu(conversations: model.selected).environment(model) }.disabled(none) }
-            item("snooze") { FlatMenu(title: "Snooze", icon: "clock") { SnoozeMenu(conversations: model.selected).environment(model) }.disabled(none || !model.selectionIsInInbox) }
-            item("expiry") { FlatMenu(title: "Expiry", icon: "hourglass") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none) }
-            item("label") { FlatMenu(title: "Label or Move", icon: "tag") { LabelMenus(conversations: model.selected).environment(model) }.disabled(none) }
-        }
-        Group {
-            // Only in the customisation sheet at first.
-            item("read", shows: false) {
-                button(model.selectionIsUnread ? "Mark as Read" : "Mark as Unread", model.selectionIsUnread ? "envelope.open" : "envelope.badge") { model.toggleRead() }.disabled(none)
-            }
-            item("inbox", shows: false) {
-                button("Move to Inbox", "tray.and.arrow.down") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
-            }
-            item("print", shows: false) { button("Print", "printer") { Task { await model.printMessages() } }.disabled(none) }
-            // macOS has no separators for toolbars any more. Other items than spaces can only be added once, so there are a few.
-            separator(1)
-            separator(2)
-            separator(3)
-            separator(4)
+        item { SpaceToList().environment(model) }
+        item {
+            ListAligned {
+                HStack(spacing: 2) {
+                    SearchField()
+                    FlatMenu(title: "Group and Sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) }
+                }
+            }.environment(model)
         }
     }
 
-    private func separator(_ n: Int) -> some CustomizableToolbarContent {
-        item("separator\(n)", shows: false) {
-            // The label is what the customisation sheet calls it.
-            SwiftUI.Label { Text("Separator") } icon: { Style.line.frame(width: 1, height: 16) }
-                .labelStyle(.iconOnly).frame(width: 9, height: 24).accessibilityHidden(true)
-        }
-    }
-
-    private func item(_ id: String, _ placement: ToolbarItemPlacement = .primaryAction, shows: Bool = true,
-                      @ViewBuilder _ content: () -> some View) -> some CustomizableToolbarContent {
-        ToolbarItem(id: id, placement: placement, showsByDefault: shows, content: content).sharedBackgroundVisibility(.hidden)
+    private func item(@ViewBuilder _ content: () -> some View) -> some ToolbarContent {
+        ToolbarItem(placement: .navigation, content: content).sharedBackgroundVisibility(.hidden)
     }
 
     private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
@@ -113,10 +87,8 @@ private struct ListAligned<Content: View>: View {
     var body: some View {
         let list = model.listColumn
         let start = x ?? list.minX
-        // Moved to the right of the list, it can't line up any more, so it just keeps a useful width.
-        let gap = start < list.maxX - 120 ? max(0, list.minX + 8 - start) : 0
-        let width = start < list.maxX - 120 ? list.maxX - 8 - start - gap : 200
-        content.frame(width: max(120, width)).padding(.leading, gap).padding(.trailing, 8)
+        let gap = max(0, list.minX + 8 - start)
+        content.frame(width: max(120, list.maxX - 8 - start - gap)).padding(.leading, gap).padding(.trailing, 8)
             .background(alignment: .leading) { WindowPosition { x = $0 }.frame(width: 1) }
     }
 }
@@ -129,10 +101,9 @@ private struct SpaceToList: View {
     var body: some View {
         // The toolbar puts some room between items too. `ListAligned` makes up what's left.
         let width = x.map { max(1, model.listColumn.minX - 8 - $0) } ?? 24
-        // The label is what the customisation sheet calls it.
-        SwiftUI.Label { Text("Space to Message List") } icon: { Color.clear.frame(width: width, height: 24) }
-            .labelStyle(.iconOnly).accessibilityHidden(true)
+        Color.clear.frame(width: width, height: 24).accessibilityHidden(true)
             .background(alignment: .leading) { WindowPosition { x = $0 }.frame(width: 1) }
+            .background { NothingToBlur() }
     }
 }
 
@@ -186,14 +157,12 @@ struct ConversationView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(conversation.subject).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
-                        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
                     if conversation.messages.count > 1 { SummaryView(conversation: conversation).padding(.horizontal, 16).padding(.bottom, 10) }
                     ForEach(conversation.messages) { m in
                         HLine()
                         MessageCard(message: m, isOpen: isOpen(m)) {
                             if opened.contains(m.id) { opened.remove(m.id) } else { opened.insert(m.id) }
-                        }
+                        } scrollToTop: { scroll.scrollTo(m.id, anchor: .top) }
                         .id(m.id)
                     }
                 }
@@ -224,30 +193,26 @@ struct GroupView: View {
     @State private var limit = 30
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(group.title).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
-                    Text("\(group.conversations.count) conversations").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
-                ForEach(conversations.prefix(limit)) { c in
-                    HLine()
-                    Text(c.subject).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
-                        .padding(.horizontal, 16).padding(.top, 10)
-                    ForEach(c.messages) { m in
-                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching, offersUnsubscribe: firsts.contains(m.id)) {
-                            if closed.remove(m.id) == nil { closed.insert(m.id) }
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(conversations.prefix(limit)) { c in
+                        HLine()
+                        ForEach(c.messages) { m in
+                            MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching, offersUnsubscribe: firsts.contains(m.id), showsSubject: true) {
+                                if closed.remove(m.id) == nil { closed.insert(m.id) }
+                            } scrollToTop: { scroll.scrollTo(m.id, anchor: .top) }
+                            .id(m.id)
+                            .modifier(ReadWhenSeen(isUnread: !m.seen, appeared: { seen.insert(m.id) }) { model.markRead(m) })
                         }
-                        .modifier(ReadWhenSeen(isUnread: !m.seen, appeared: { seen.insert(m.id) }) { model.markRead(m) })
+                    }
+                    if limit < group.conversations.count {
+                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding()
+                            .onScrollVisibilityChange(threshold: 0.01) { if $0 { limit += 30 } }
                     }
                 }
-                if limit < group.conversations.count {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding()
-                        .onScrollVisibilityChange(threshold: 0.01) { if $0 { limit += 30 } }
-                }
+                .padding(.bottom, 12)
             }
-            .padding(.bottom, 12)
         }
         .onAppear { order = Dictionary(group.conversations.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     }
@@ -293,7 +258,11 @@ struct MessageCard: View {
     let isOpen: Bool
     var loads = true
     var offersUnsubscribe = true
+    /// Where messages of several conversations follow each other.
+    var showsSubject = false
     let toggle: () -> Void
+    /// Brings its top to the top.
+    let scrollToTop: () -> Void
 
     @State private var content: MIMEPart.Content?
     @State private var problem: String?
@@ -301,33 +270,36 @@ struct MessageCard: View {
     @State private var blockedRemote = false
     @State private var invitation: Invitation?
     @State private var unsubscribe: [Unsubscribe] = []
+    @State private var cardHeight: CGFloat = 0
+    @State private var width: CGFloat = 0
+    @State private var isStuck = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button(action: toggle) { header.contentShape(.rect) }.buttonStyle(.plain)
-            if isOpen {
-                ExpiryLine(message: message)
-                if let invitation { InvitationView(invitation: invitation, message: message) }
-                if offersUnsubscribe, !unsubscribe.isEmpty { UnsubscribeLine(message: message, ways: unsubscribe) }
-                if blockedRemote, !loadsRemote {
-                    HStack {
-                        Text("Remote images are blocked, so the sender can't tell you opened this.").foregroundStyle(.secondary)
-                        Button("Load Images") { model.allowsImages.insert(message.id) }.buttonStyle(.link)
-                    }.font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 0) {
+            // While its message scrolls by, the header stays at the top, until the message's end pushes it out.
+            // Not a pinned one of a lazy stack, which gets the heights of messages wrong.
+            header
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(Style.content)
+                .overlay(alignment: .bottom) { if isStuck { HLine() } }
+                .visualEffect { [cardHeight] header, g in
+                    header.offset(y: min(max(0, -g.frame(in: .scrollView).minY), max(0, cardHeight - g.size.height)))
                 }
-                bodyView
-                if !attachments.isEmpty { AttachmentsView(messageID: message.id, parts: attachments) }
-            }
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < -0.5 } action: { isStuck = $0 }
+                .zIndex(1)
+            if isOpen { opened.padding(.horizontal, 16).padding(.bottom, 8) }
         }
         .font(.system(size: 12))
-        .padding(.horizontal, 16).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { cardHeight = $0.height; width = $0.width }
         .contextMenu {
             Button("Reply") { open(model.reply(to: message, all: false)) }
             Button("Reply All") { open(model.reply(to: message, all: true)) }
             Button("Forward") { Task { open(await model.forward(message)) } }
             Divider()
             Button("Print…") { Task { await model.printMessages([message]) } }
+            Divider()
+            Button("Customize Message Actions…") { model.actions.isCustomizing = true }
         }
         .task(id: isOpen && loads) {
             guard isOpen, loads, content == nil else { return }
@@ -340,6 +312,22 @@ struct MessageCard: View {
         }
     }
 
+    private var opened: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ExpiryLine(message: message)
+            if let invitation { InvitationView(invitation: invitation, message: message) }
+            if offersUnsubscribe, !unsubscribe.isEmpty { UnsubscribeLine(message: message, ways: unsubscribe) }
+            if blockedRemote, !loadsRemote {
+                HStack {
+                    Text("Remote images are blocked, so the sender can't tell you opened this.").foregroundStyle(.secondary)
+                    Button("Load Images") { model.allowsImages.insert(message.id) }.buttonStyle(.link)
+                }.font(.system(size: 11))
+            }
+            bodyView
+            if !attachments.isEmpty { AttachmentsView(messageID: message.id, parts: attachments) }
+        }
+    }
+
     private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
 
     private var loadsRemote: Bool { model.allowsImages.contains(message.id) }
@@ -349,26 +337,63 @@ struct MessageCard: View {
         (content?.attachments ?? []).filter { invitation == nil || !Invitation.isCalendar($0) || $0.filename != nil }
     }
 
-    private var header: some View {
+    /// Only this message, for what the actions do.
+    private var only: Conversation { Conversation(id: message.id, accountID: message.accountID, messages: [message], matching: [message]) }
+
+    @ViewBuilder private var header: some View {
+        let actions = ActionBar.width(of: model.actions.items)
+        // Beside the sender if that leaves the names readable, and else below.
+        let isBeside = isOpen && !model.actions.isCustomizing && width - 32 - actions >= 340
+        // The full date would take the room of the names.
+        let hasFullDate = isOpen && width - 32 - (isBeside ? actions : 0) >= 420
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 8) {
+                Button {
+                    // Without the text it stood over, a header that is stuck would be far above what's on screen.
+                    if isStuck, isOpen { scrollToTop() }
+                    toggle()
+                } label: { sender.contentShape(.rect) }.buttonStyle(.plain)
+                if isBeside { bar(actions).fixedSize() }
+                HStack(spacing: 6) {
+                    if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small).accessibilityLabel("Flagged") }
+                    Text(hasFullDate ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
+                        .help(message.received.formatted(date: .complete, time: .shortened))
+                }
+                .frame(minHeight: isBeside ? 24 : 16)
+                if message.labels.contains(Label.drafts) {
+                    Button("Edit Draft") { Task { open(await model.edit(draft: message)) } }
+                }
+            }
+            // The first icon is level with the names above it.
+            if isOpen, !isBeside { bar(width - 66).padding(.leading, 34) }
+        }
+    }
+
+    private func bar(_ width: CGFloat) -> some View {
+        ActionBar(conversations: [only], message: message, anchor: "header:" + message.id, width: width)
+    }
+
+    private var name: some View { Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
+
+    private var sender: some View {
         HStack(alignment: .top, spacing: 8) {
             AvatarView(sender: message.from).padding(.top, 1)
             VStack(alignment: .leading, spacing: 1) {
-                HStack {
-                    Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1).layoutPriority(1)
-                    if isOpen, !message.from.name.isEmpty { Text(message.from.email).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
-                    Spacer()
-                    if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small) }
-                    Text(isOpen ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
+                // The address only if all of it fits.
+                ViewThatFits(in: .horizontal) {
+                    if isOpen, !message.from.name.isEmpty { HStack { name; Text(message.from.email).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled) } }
+                    name
                 }
+                .help(message.from.full)
+                if showsSubject { Text(message.subject.isEmpty ? "(No Subject)" : message.subject).fontWeight(.semibold).lineLimit(1).help(message.subject) }
                 if isOpen {
-                    Text("To: " + (message.to + message.cc).map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(2)
+                    Text("To: " + (message.to + message.cc).map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(1)
+                        .help((message.to + message.cc).map(\.full).joined(separator: ", "))
                 } else {
                     Text(message.snippet).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if message.labels.contains(Label.drafts) {
-                Button("Edit Draft") { Task { open(await model.edit(draft: message)) } }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -437,7 +462,7 @@ struct ExpiryLine: View {
     private var only: Conversation { Conversation(id: message.id, accountID: message.accountID, messages: [message], matching: [message]) }
 
     private var text: String? {
-        let reason = message.expiry?.reason.map { " · \($0)" } ?? ""
+        let reason = message.expiry?.reason.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
         if let until = message.snoozedUntil { return "Snoozed until \(Dates.full(until))" }
         if let due = message.due { return "Due \(Dates.day(due))" }
         if !message.isInInbox { return message.expiredAt.map { "Expired \(Dates.full($0))\(reason)" } }

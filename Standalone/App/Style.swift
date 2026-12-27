@@ -12,6 +12,16 @@ enum Style {
     })
     static let content = Color(nsColor: .controlBackgroundColor)
     static let line = Color(nsColor: .separatorColor)
+    /// The line between columns. Opaque, as it runs over the sidebar's grey, white and blurred mail and must look the same on all.
+    static let columnLine = NSColor(name: nil) { appearance in
+        var color = NSColor.separatorColor
+        appearance.performAsCurrentDrawingAppearance {
+            if let line = NSColor.separatorColor.usingColorSpace(.sRGB), let page = NSColor.controlBackgroundColor.usingColorSpace(.sRGB) {
+                color = page.blended(withFraction: line.alphaComponent, of: line.withAlphaComponent(1)) ?? color
+            }
+        }
+        return color
+    }
     static let hover = Color(nsColor: .quaternarySystemFill)
     static let pressed = Color(nsColor: .tertiarySystemFill)
     static let on = Color(nsColor: .secondarySystemFill)
@@ -78,7 +88,7 @@ struct ColumnDivider: View {
     @State private var start: Double?
 
     var body: some View {
-        Style.line.frame(width: 1)
+        Color(nsColor: Style.columnLine).frame(width: 1)
             .overlay {
                 Color.clear.frame(width: 7).contentShape(.rect)
                     .pointerStyle(.columnResize)
@@ -97,39 +107,38 @@ struct ColumnDivider: View {
 /// A column scrolls on under the toolbar, where it fades into its own colour. `ToolbarBlur` blurs it as well.
 /// The system's own scroll edge effect needs the toolbar's background, which brings a hard line and a tint.
 struct ToolbarFade: ViewModifier {
-    static let overlap: CGFloat = 12
     let height: CGFloat
     let color: Color
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             LinearGradient(colors: [color.opacity(0.9), color.opacity(0.65), color.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: height + Self.overlap).offset(y: -height)
+                .frame(height: height).offset(y: -height)
                 .allowsHitTesting(false)
         }
     }
 }
 
 /// Blurs the top of the window's content, more and more towards the edge: each layer reaches less far down,
-/// and blurs what the ones below it already blurred.
+/// and blurs what the ones below it already blurred. It ends where the toolbar does, so mail at rest stays sharp.
 struct ToolbarBlur: NSViewRepresentable {
     let height: CGFloat
-    /// Where the sidebar ends. Its line stays sharp up to the top.
-    let line: CGFloat
+    /// Where the lines between the columns are. They stay sharp up to the top.
+    let lines: [CGFloat]
 
     /// A layer blurs only what lies beside it in the same view, so these go next to the window's content, under the toolbar.
     final class Marker: NSView {
         var height: CGFloat = 0 { didSet { if height != oldValue { arrange() } } }
-        var line: CGFloat = 0 { didSet { if line != oldValue { arrange() } } }
-        private let divider = Divider()
+        var lines: [CGFloat] = [] { didSet { if lines != oldValue { arrange() } } }
+        private let dividers = [Divider(), Divider()]
         private let layers: [NSView] = (0..<10).map { Layer(radius: 0.4 + 0.25 * Double($0)) }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            (layers + [divider]).forEach { $0.removeFromSuperview() }
+            (layers + dividers).forEach { $0.removeFromSuperview() }
             guard let content = window?.contentView, let frame = content.superview else { return }
             var below: NSView = content
-            for l in layers + [divider] {
+            for l in layers + dividers {
                 frame.addSubview(l, positioned: .above, relativeTo: below)
                 below = l
             }
@@ -143,13 +152,15 @@ struct ToolbarBlur: NSViewRepresentable {
                 l.frame = NSRect(x: content.frame.minX, y: content.frame.maxY - h, width: content.frame.width, height: h)
                 l.autoresizingMask = [.width, .minYMargin]
             }
-            divider.frame = NSRect(x: content.frame.minX + line, y: content.frame.maxY - height, width: 1, height: height)
-            divider.autoresizingMask = [.minYMargin]
+            for (d, x) in zip(dividers, lines) {
+                d.frame = NSRect(x: content.frame.minX + x, y: content.frame.maxY - height, width: 1, height: height)
+                d.autoresizingMask = [.minYMargin]
+            }
         }
     }
 
     final class Divider: NSView {
-        override func draw(_ dirtyRect: NSRect) { NSColor(Style.line).setFill(); bounds.fill() }
+        override func draw(_ dirtyRect: NSRect) { Style.columnLine.setFill(); bounds.fill() }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
@@ -173,7 +184,7 @@ struct ToolbarBlur: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Marker { Marker() }
-    func updateNSView(_ v: Marker, context: Context) { v.height = height; v.line = line }
+    func updateNSView(_ v: Marker, context: Context) { v.height = height; v.lines = lines }
 }
 
 /// Turns off the list's own selection drawing and row gaps, so rows can draw the flat one.

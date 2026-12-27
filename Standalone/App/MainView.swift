@@ -633,6 +633,7 @@ struct PromptView: View {
     @Environment(\.dismiss) private var dismiss
     let prompt: Prompt
     @State private var date = Calendar.current.startOfDay(for: .now).addingTimeInterval(86_400)
+    @State private var calendarWidth: CGFloat = 140
     @State private var name = ""
     @FocusState private var isNaming: Bool
 
@@ -645,7 +646,10 @@ struct PromptView: View {
                 DatePicker("", selection: $date, in: (prompt.kind == .snooze ? .now : Calendar.current.startOfDay(for: .now))...,
                            displayedComponents: prompt.kind == .snooze ? [.date, .hourAndMinute] : .date)
                     .datePickerStyle(.graphical).labelsHidden()
-                Text(note).font(.caption).foregroundStyle(.secondary)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { calendarWidth = $0 }
+                // As wide as the calendar, not the other way around.
+                Text(note).font(.caption).foregroundStyle(.secondary).lineLimit(2, reservesSpace: true)
+                    .frame(width: calendarWidth, alignment: .leading)
             }
             HStack {
                 Spacer()

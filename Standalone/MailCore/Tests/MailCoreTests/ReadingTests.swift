@@ -108,7 +108,6 @@ final class InvitationTests: XCTestCase {
 
     """
     private func utc(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
-    private let sam = Address(name: "Sam Rivera", email: "sam@work.example")
 
     func testReading() throws {
         let i = try XCTUnwrap(Invitation(ics))
@@ -160,12 +159,12 @@ final class InvitationTests: XCTestCase {
         XCTAssertEqual(answer.parameters["method"], "REPLY")
         for line in answer.text.components(separatedBy: "\r\n") { XCTAssertLessThanOrEqual(line.utf8.count, 75) }
 
-        // Read back, it says the same event, with only the user's answer. The address is the one that was invited.
+        // Read back, it says the same event, with only the user's answer. The address is the one that was invited, as it was written.
         let back = try XCTUnwrap(Invitation(answer.text))
         XCTAssertEqual(back.method, .reply)
         XCTAssertEqual(back.start, i.start)
         XCTAssertEqual(back.summary, i.summary)
-        XCTAssertEqual(back.attendees, [.init(address: sam, response: .accepted)])
+        XCTAssertEqual(back.attendees, [.init(address: Address(name: "Sam Rivera", email: "Sam@work.example"), response: .accepted)])
         XCTAssertTrue(answer.text.contains("UID:event-1\r\nSEQUENCE:2\r\n"))
         XCTAssertNil(Invitation(ics.replacingOccurrences(of: "METHOD:REQUEST", with: "METHOD:CANCEL"))?.reply(.accepted, from: account, own: []))
     }

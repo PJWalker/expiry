@@ -389,7 +389,8 @@ struct GroupHeading: View {
             Button(action: toggle) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
-                    .frame(width: 20, height: 16).contentShape(.rect)
+                    // Level with the middle of the avatar, or of the title if there is none.
+                    .frame(width: 20, height: sender == nil || isOpen ? 16 : 34).contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isOpen ? "Fold \(group.title)" : "Unfold \(group.title)")
@@ -437,6 +438,10 @@ struct ConversationRow: View {
         let c = conversation
         let main = isStrong ? Color.white : .primary
         HStack(alignment: .top, spacing: 0) {
+            // As tall as the avatar, to be level with its middle.
+            Circle().fill(c.isUnread ? (isStrong ? .white : Color.accentColor) : .clear).frame(width: 7, height: 7)
+                .frame(width: 12, height: 32, alignment: .leading).padding(.top, 1)
+                .accessibilityLabel(c.isUnread ? "Unread" : "").accessibilityHidden(!c.isUnread)
             AvatarView(sender: model.correspondent(c)).padding(.top, 1).padding(.trailing, 8)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
@@ -463,12 +468,7 @@ struct ConversationRow: View {
             }
         }
         .font(.system(size: 11)).foregroundStyle(isStrong ? Color.white.opacity(0.8) : .secondary)
-        .padding(.leading, 24).padding(.trailing, 14).padding(.vertical, 5)
-        .overlay(alignment: .leading) {
-            if c.isUnread {
-                Circle().fill(isStrong ? .white : Color.accentColor).frame(width: 7, height: 7).padding(.leading, 12).accessibilityLabel("Unread")
-            }
-        }
+        .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 5)
     }
 
     // Quiet by design: the list should look like any other inbox.

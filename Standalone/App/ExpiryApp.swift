@@ -5,16 +5,16 @@ import UserNotifications
 @main
 struct ExpiryApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-    @State private var model = AppModel()
+    private var model: AppModel { delegate.model }
 
     var body: some Scene {
         Window("Expiry", id: "main") {
             MainView()
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 420)
-                .task { delegate.model = model; await model.start() }
         }
         .defaultSize(width: 1160, height: 720)
+        .defaultLaunchBehavior(.presented)
         .windowToolbarStyle(.unifiedCompact(showsTitle: false))
         .commands { MailCommands(model: model) }
 
@@ -32,14 +32,20 @@ struct ExpiryApp: App {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var model: AppModel?
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    /// Not left to the main window: without one, mail would neither arrive nor expire.
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await model.start() }
+    }
 
     /// Expiry only runs while the app does, so closing the window mustn't quit it.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let n = model?.unsent.count, n > 0 else { return .terminateNow }
+        let n = model.unsent.count
+        guard n > 0 else { return .terminateNow }
         let a = NSAlert()
         a.messageText = n == 1 ? "You have an unsent message." : "You have \(n) unsent messages."
         a.informativeText = "Close its window first to keep it in Drafts. If you quit now, it will be lost."

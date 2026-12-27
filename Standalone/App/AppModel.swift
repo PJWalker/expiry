@@ -107,6 +107,7 @@ final class AppModel {
 
     func start() async {
         store.onChange { [weak self] in Task { @MainActor in self?.scheduleReload() } }
+        showBadge()   // macOS clears the one set in init when launching finishes
         guard !isDemo, expiryLoop == nil else { return }
         for a in accounts { startSync(a) }
         expiryLoop = Task { [weak self] in
@@ -266,9 +267,13 @@ final class AppModel {
             }
         }
         self.counts = counts
+        showBadge()
+        revision += 1
+    }
+
+    private func showBadge() {
         let unread = counts[Place(accountID: nil, view: .inbox)] ?? 0
         NSApplication.shared.dockTile.badgeLabel = unread == 0 ? nil : "\(unread)"
-        revision += 1
     }
 
     var placeTitle: String {

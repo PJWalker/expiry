@@ -36,17 +36,21 @@ struct MailToolbar: CustomizableToolbarContent {
             item("search", .navigation) { ListAligned { SearchField() }.environment(model) }
                 .customizationBehavior(.reorderable)
         }
+        // One of each spacer here also puts them in the customisation sheet, where they can be added any number of times.
+        ToolbarSpacer(.flexible, placement: .primaryAction)
         Group {
             item("arrange") { FlatMenu(title: "Group and Sort", icon: "line.3.horizontal.decrease") { ArrangeMenu(model: model) } }
             item("archive") { button("Archive", "archivebox") { model.archive() }.disabled(none || !model.selectionIsInInbox) }
             item("delete") { button("Delete", "trash") { model.trash() }.disabled(none) }
             item("junk") { button(model.selectionIsJunk ? "Not Junk" : "Move to Junk", "xmark.bin") { model.junk() }.disabled(none) }
         }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
         Group {
             item("reply") { button("Reply", "arrowshape.turn.up.left") { open(model.reply(all: false)) }.disabled(!one) }
             item("replyAll") { button("Reply All", "arrowshape.turn.up.left.2") { open(model.reply(all: true)) }.disabled(!one) }
             item("forward") { button("Forward", "arrowshape.turn.up.right") { Task { open(await model.forward()) } }.disabled(!one) }
         }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
         Group {
             item("flag") {
                 button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
@@ -63,6 +67,19 @@ struct MailToolbar: CustomizableToolbarContent {
             item("inbox", shows: false) {
                 button("Move to Inbox", "tray.and.arrow.down") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
             }
+            // macOS has no separators for toolbars any more. Other items than spaces can only be added once, so there are a few.
+            separator(1)
+            separator(2)
+            separator(3)
+            separator(4)
+        }
+    }
+
+    private func separator(_ n: Int) -> some CustomizableToolbarContent {
+        item("separator\(n)", shows: false) {
+            // The label is what the customisation sheet calls it.
+            SwiftUI.Label { Text("Separator") } icon: { Style.line.frame(width: 1, height: 16) }
+                .labelStyle(.iconOnly).frame(width: 9, height: 24).accessibilityHidden(true)
         }
     }
 

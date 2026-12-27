@@ -215,7 +215,7 @@ private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
     return nil
 }
 
-/// The pale rounded field in the middle of the toolbar.
+/// The pale rounded field above the message list.
 struct SearchField: View {
     @Environment(AppModel.self) private var model
     @Environment(\.appearsActive) private var isActive

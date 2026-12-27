@@ -114,7 +114,7 @@ struct ComposeView: View {
                 if !model.writing.templates.isEmpty { Divider() }
                 Button("Save as Template…") { templateName = d.message.subject; namesTemplate = true }
             }
-            .popover(isPresented: $namesTemplate, arrowEdge: .bottom) { templateNamer }
+            .popover(isPresented: $namesTemplate, arrowEdge: .bottom) { TemplateNamer(name: $templateName, save: saveTemplate) }
             Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc").accessibilityLabel("Show or hide Bcc")
             Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
                 .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files").accessibilityLabel("Attach files")
@@ -145,17 +145,6 @@ struct ComposeView: View {
             .font(.system(size: 12)).padding(.horizontal, 14).padding(.vertical, 6)
             HLine()
         }
-    }
-
-    private var templateNamer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                TextField("Name", text: $templateName).labelsHidden().textFieldStyle(.roundedBorder).frame(width: 220).onSubmit(saveTemplate)
-                Button("Save", action: saveTemplate).disabled(templateName.isEmpty)
-            }
-            Text("Saves the subject and text, without the signature and the quoted message.").font(.system(size: 11)).foregroundStyle(.secondary)
-        }
-        .padding(12)
     }
 
     @ViewBuilder private func line(_ title: String, @ViewBuilder _ field: () -> some View) -> some View {
@@ -253,6 +242,24 @@ struct ComposeView: View {
     }
 }
 
+/// A view of its own, because the toolbar would otherwise show it with an outdated name.
+private struct TemplateNamer: View {
+    @Binding var name: String
+    let save: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                TextField("Name", text: $name).labelsHidden().textFieldStyle(.roundedBorder).onSubmit(save)
+                Button("Save", action: save).disabled(name.isEmpty)
+            }
+            Text("Saves the subject and text, without the signature and the quoted message.").font(.system(size: 11)).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12).frame(width: 300)
+    }
+}
+
 /// Any other time to send at. In a popover at the clock.
 private struct SendTimeView: View {
     @Binding var date: Date?
@@ -263,13 +270,14 @@ private struct SendTimeView: View {
         VStack(alignment: .leading, spacing: 10) {
             DatePicker("Day", selection: $choice, in: Calendar.current.startOfDay(for: .now)..., displayedComponents: .date).datePickerStyle(.graphical).labelsHidden()
             HStack {
-                DatePicker("Time", selection: $choice, displayedComponents: .hourAndMinute)
+                DatePicker("Time", selection: $choice, displayedComponents: .hourAndMinute).fixedSize()
                 Spacer()
                 Button("Schedule") { date = choice; isOpen = false }.keyboardShortcut(.defaultAction).disabled(choice < .now)
             }
             Text("Sent while Expiry is open.").font(.system(size: 11)).foregroundStyle(.secondary)
         }
-        .padding(14)
         .fixedSize()
+        .padding(14)
+        .frame(minWidth: 290)
     }
 }

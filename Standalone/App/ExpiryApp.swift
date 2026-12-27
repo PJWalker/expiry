@@ -37,6 +37,7 @@ struct ExpiryApp: App {
 
     /// Not left to the main window: without one, mail would neither arrive nor expire.
     func applicationDidFinishLaunching(_ notification: Notification) {
+        AttachmentFiles.removeAll()
         Task { await model.start() }
     }
 
@@ -86,6 +87,13 @@ struct MailCommands: Commands {
         CommandGroup(after: .textEditing) {
             Button("Search Mail") { if isInFront { model.searchRequests += 1 } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
+            Divider()
+            Button("Find in Messages…") { onSelection { model.finder.show() } }.keyboardShortcut("f")
+            Button("Find Next") { onSelection { model.finder.step(1) } }.keyboardShortcut("g")
+            Button("Find Previous") { onSelection { model.finder.step(-1) } }.keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Print…") { onSelection { Task { await model.printMessages() } } }.keyboardShortcut("p")
         }
         ToolbarCommands()   // Customize Toolbar…
         CommandGroup(after: .toolbar) {

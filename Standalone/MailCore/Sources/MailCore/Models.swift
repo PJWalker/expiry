@@ -127,6 +127,8 @@ public struct MessageRecord: Codable, Identifiable, Hashable, Sendable {
     public var due: Date?
     /// When expiry archived it.
     public var expiredAt: Date?
+    /// What the user answered to the invitation in it.
+    public var inviteResponse: Invitation.Response?
 
     public init(accountID: String, mailbox: String, uid: UInt32, messageID: String, from: Address, subject: String,
                 received: Date, labels: Set<String>) {
@@ -220,7 +222,7 @@ public struct Conversation: Identifiable, Hashable, Sendable {
 
     public static func group(_ all: [MessageRecord], in view: MailView, accountID: String?, matching search: String = "",
                              including found: Set<String> = []) -> [Conversation] {
-        let words = search.lowercased().split(separator: " ").map(String.init)
+        let query = SearchQuery(search)
         var threads: [String: [MessageRecord]] = [:]
         var hits: [String: [MessageRecord]] = [:]
         let showsHidden = view == .junk || view == .trash
@@ -230,10 +232,7 @@ public struct Conversation: Identifiable, Hashable, Sendable {
             let key = m.accountID + "|" + m.threadKey
             threads[key, default: []].append(m)
             guard view.contains(m) else { continue }
-            if !words.isEmpty, !found.contains(m.id) {
-                let hay = "\(m.subject) \(m.from.name) \(m.from.email) \(m.to.map(\.full).joined(separator: " ")) \(m.snippet)".lowercased()
-                guard words.allSatisfy(hay.contains) else { continue }
-            }
+            guard query.isEmpty || query.matches(m, onServer: found.contains(m.id)) else { continue }
             hits[key, default: []].append(m)
         }
         return hits.map { key, matching in

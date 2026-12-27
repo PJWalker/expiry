@@ -6,6 +6,12 @@ struct DetailView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        content.safeAreaInset(edge: .top, spacing: 0) {
+            if model.finder.isShown, !model.selected.isEmpty, model.selectedGroup != nil || model.selected.count == 1 { FindBar(finder: model.finder) }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         let group = model.selectedGroup
         switch model.selected.count {
         case _ where group != nil: GroupView(group: group!).id(group!.id)
@@ -69,6 +75,7 @@ struct MailToolbar: CustomizableToolbarContent {
             item("inbox", shows: false) {
                 button("Move to Inbox", "tray.and.arrow.down") { model.moveToInbox() }.disabled(none || model.selectionIsInInbox)
             }
+            item("print", shows: false) { button("Print", "printer") { Task { await model.printMessages() } }.disabled(none) }
             // macOS has no separators for toolbars any more. Other items than spaces can only be added once, so there are a few.
             separator(1)
             separator(2)
@@ -180,6 +187,7 @@ struct ConversationView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(conversation.subject).font(.system(size: 15, weight: .semibold)).textSelection(.enabled)
                         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 10)
+                    if conversation.messages.count > 1 { SummaryView(conversation: conversation).padding(.horizontal, 16).padding(.bottom, 10) }
                     ForEach(conversation.messages) { m in
                         HLine()
                         MessageCard(message: m, isOpen: isOpen(m)) {
@@ -198,7 +206,8 @@ struct ConversationView: View {
         }
     }
 
-    private func isOpen(_ m: MessageRecord) -> Bool { opened.contains(m.id) || conversation.messages.count == 1 }
+    /// Finding opens them all, or it would miss what's in the closed ones.
+    private func isOpen(_ m: MessageRecord) -> Bool { opened.contains(m.id) || conversation.messages.count == 1 || model.finder.isSearching }
 }
 
 /// All the mail of a selected group, opened, in the order of the list.
@@ -226,7 +235,7 @@ struct GroupView: View {
                     Text(c.subject).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
                         .padding(.horizontal, 16).padding(.top, 10)
                     ForEach(c.messages) { m in
-                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id)) {
+                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching) {
                             if closed.remove(m.id) == nil { closed.insert(m.id) }
                         }
                         .modifier(ReadWhenSeen(isUnread: !m.seen, appeared: { seen.insert(m.id) }) { model.markRead(m) })
@@ -281,22 +290,23 @@ struct MessageCard: View {
     @State private var content: MIMEPart.Content?
     @State private var problem: String?
     @State private var height: CGFloat = 80
-    @State private var loadsRemote = false
     @State private var blockedRemote = false
+    @State private var invitation: Invitation?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button(action: toggle) { header.contentShape(.rect) }.buttonStyle(.plain)
             if isOpen {
                 ExpiryLine(message: message)
+                if let invitation { InvitationView(invitation: invitation, message: message) }
                 if blockedRemote, !loadsRemote {
                     HStack {
                         Text("Remote images are blocked, so the sender can't tell you opened this.").foregroundStyle(.secondary)
-                        Button("Load Images") { loadsRemote = true }.buttonStyle(.link)
+                        Button("Load Images") { model.allowsImages.insert(message.id) }.buttonStyle(.link)
                     }.font(.system(size: 11))
                 }
                 bodyView
-                if let a = content?.attachments, !a.isEmpty { attachments(a) }
+                if !attachments.isEmpty { AttachmentsView(messageID: message.id, parts: attachments) }
             }
         }
         .font(.system(size: 12))
@@ -306,14 +316,27 @@ struct MessageCard: View {
             Button("Reply") { open(model.reply(to: message, all: false)) }
             Button("Reply All") { open(model.reply(to: message, all: true)) }
             Button("Forward") { Task { open(await model.forward(message)) } }
+            Divider()
+            Button("Print…") { Task { await model.printMessages([message]) } }
         }
         .task(id: isOpen && loads) {
             guard isOpen, loads, content == nil else { return }
-            do { content = try await model.content(of: message) } catch { problem = error.localizedDescription }
+            do {
+                let c = try await model.content(of: message)
+                invitation = Invitation.find(in: c.attachments)
+                content = c
+            } catch { problem = error.localizedDescription }
         }
     }
 
     private func open(_ d: ComposeDraft?) { if let d { openWindow(id: "compose", value: model.open(d)) } }
+
+    private var loadsRemote: Bool { model.allowsImages.contains(message.id) }
+
+    /// Without the event, if it's shown above and was never a file.
+    private var attachments: [MIMEPart] {
+        (content?.attachments ?? []).filter { invitation == nil || !Invitation.isCalendar($0) || $0.filename != nil }
+    }
 
     private var header: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -339,7 +362,7 @@ struct MessageCard: View {
 
     @ViewBuilder private var bodyView: some View {
         if let content {
-            MessageWebView(html: MessageHTML.page(content, loadsRemote: loadsRemote), height: $height)
+            MessageWebView(html: MessageHTML.page(content, loadsRemote: loadsRemote), finder: model.finder, height: $height)
                 .frame(height: height)
                 .onAppear { blockedRemote = MessageHTML.hasRemoteContent(content) }
         } else if let problem {
@@ -347,31 +370,6 @@ struct MessageCard: View {
         } else {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity)
         }
-    }
-
-    private func attachments(_ list: [MIMEPart]) -> some View {
-        FlowRow {
-            ForEach(Array(list.enumerated()), id: \.offset) { _, part in
-                Button { save(part) } label: {
-                    Label("\(part.filename ?? "Attachment") (\(part.decoded.count.formatted(.byteCount(style: .file))))", systemImage: "paperclip")
-                        .lineLimit(1)
-                }.help("Save…")
-            }
-        }
-    }
-
-    private func save(_ part: MIMEPart) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = part.filename ?? "Attachment"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try part.decoded.write(to: url, options: .atomic)
-            // Mark it as downloaded, so macOS checks it before opening.
-            var values = URLResourceValues()
-            values.quarantineProperties = [kLSQuarantineTypeKey as String: kLSQuarantineTypeEmailAttachment]
-            var target = url
-            try? target.setResourceValues(values)
-        } catch { model.alert = error.localizedDescription }
     }
 }
 

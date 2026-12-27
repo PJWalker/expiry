@@ -83,10 +83,6 @@ struct MailCommands: Commands {
             Button("New Message") { compose(model.newDraft()) }.keyboardShortcut("n")
                 .disabled(model.accounts.isEmpty)
         }
-        CommandGroup(replacing: .sidebar) {
-            Button(model.showsSidebar ? "Hide Sidebar" : "Show Sidebar") { model.showsSidebar.toggle() }
-                .keyboardShortcut("s", modifiers: [.command, .control])
-        }
         CommandGroup(after: .textEditing) {
             Button("Search Mail") { if isInFront { model.searchRequests += 1 } }
                 .keyboardShortcut("f", modifiers: [.command, .option])

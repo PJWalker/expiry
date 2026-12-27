@@ -13,30 +13,26 @@ struct MainView: View {
     var body: some View {
         @Bindable var model = model
         GeometryReader { window in
+            let top = window.safeAreaInsets.top
             // In a narrow window the list gives way, so the message stays readable.
-            let widest = min(560, max(260, window.size.width - (model.showsSidebar ? sidebarWidth : 0) - 325))
+            let widest = min(560, max(260, window.size.width - sidebarWidth - 325))
             let list = min(listWidth, widest)
             HStack(spacing: 0) {
-                if model.showsSidebar {
-                    VStack(spacing: 0) {
-                        SidebarView()
-                        ActivityView(showsAddAccount: $showsAddAccount)
-                    }
-                    .frame(width: sidebarWidth).background(Style.sidebar)
-                    ColumnDivider(width: $sidebarWidth, range: 185...320).ignoresSafeArea(edges: .top)
-                }
                 VStack(spacing: 0) {
-                    ConversationListView()
-                    // Without the sidebar, only what needs the user's attention is worth the space.
-                    if !model.showsSidebar { ActivityView(showsAddAccount: $showsAddAccount, onlyProblems: true) }
+                    SidebarView()
+                    ActivityView(showsAddAccount: $showsAddAccount)
                 }
-                .frame(width: list).background(Style.content)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
+                .frame(width: sidebarWidth).background(Style.sidebar)
+                .modifier(ToolbarFade(height: top, color: Style.sidebar))
+                ColumnDivider(width: $sidebarWidth, range: 185...320).ignoresSafeArea(edges: .top)
+                ConversationListView().frame(width: list).background(Style.content)
+                    .modifier(ToolbarFade(height: top, color: Style.content))
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
                 ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
                 DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                    .modifier(ToolbarFade(height: top, color: Style.content))
             }
-            // The columns scroll under the toolbar, where they blur and fade out.
-            .scrollEdgeEffectStyle(.soft, for: .top)
+            .background { ToolbarBlur(height: top + ToolbarFade.overlap, line: sidebarWidth) }
         }
         .navigationTitle(model.placeTitle)
         .toolbar(id: "mail") { MailToolbar() }
@@ -192,7 +188,6 @@ private struct SidebarRow: View {
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @Binding var showsAddAccount: Bool
-    var onlyProblems = false
     @State private var activities: [String] = []
 
     var body: some View {
@@ -204,7 +199,7 @@ struct ActivityView: View {
                     Text(p).lineLimit(3).help(p)
                 }
             }
-            ForEach(onlyProblems ? [] : activities, id: \.self) { a in
+            ForEach(activities, id: \.self) { a in
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini).frame(width: 14)
                     Text(a).lineLimit(1)
@@ -224,7 +219,7 @@ struct ActivityView: View {
         }
     }
 
-    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && (onlyProblems || activities.isEmpty) }
+    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && activities.isEmpty }
 
     private var running: [String] {
         (model.syncing.isEmpty ? [] : ["Checking for mail…"]) + (model.isAssessing ? ["Assessing new mail…"] : [])

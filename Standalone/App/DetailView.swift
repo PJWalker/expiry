@@ -26,9 +26,6 @@ struct MailToolbar: CustomizableToolbarContent {
     var body: some CustomizableToolbarContent {
         let none = model.selected.isEmpty, one = model.selected.count == 1
         Group {
-            item("sidebar", .navigation) {
-                button(model.showsSidebar ? "Hide Sidebar" : "Show Sidebar", "sidebar.left") { model.showsSidebar.toggle() }
-            }
             item("refresh", .navigation) {
                 button("Get New Mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
             }
@@ -92,7 +89,7 @@ private struct ListAligned<Content: View>: View {
         // Moved to the right of the list, it can't line up any more, so it just keeps a useful width.
         let gap = start < list.maxX - 120 ? max(0, list.minX + 8 - start) : 0
         let width = start < list.maxX - 120 ? list.maxX - 8 - start - gap : 200
-        content.frame(width: max(120, width)).padding(.leading, gap)
+        content.frame(width: max(120, width)).padding(.leading, gap).padding(.trailing, 8)
             .background(alignment: .leading) { WindowPosition { x = $0 }.frame(width: 1) }
     }
 }
@@ -104,15 +101,21 @@ private struct WindowPosition: NSViewRepresentable {
     final class Probe: NSView {
         var changed: (CGFloat) -> Void = { _ in }
         private var last: CGFloat?
-        private var observer: NSObjectProtocol?
+        private var observers: [NSObjectProtocol] = []
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            observer.map(NotificationCenter.default.removeObserver)
-            observer = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             guard let window else { return }
-            observer = NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.measure() }
+            // Moving the toolbar item moves a view around this one. A window update only follows an event.
+            var watched: [(Notification.Name, AnyObject)] = [(NSWindow.didUpdateNotification, window)]
+            var parent = superview
+            while let p = parent { p.postsFrameChangedNotifications = true; watched.append((NSView.frameDidChangeNotification, p)); parent = p.superview }
+            observers = watched.map { name, object in
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.measure() }
+                }
             }
             measure()
         }

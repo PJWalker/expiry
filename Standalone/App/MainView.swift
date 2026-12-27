@@ -437,9 +437,6 @@ struct ConversationRow: View {
         let c = conversation
         let main = isStrong ? Color.white : .primary
         HStack(alignment: .top, spacing: 0) {
-            Circle().fill(c.isUnread ? (isStrong ? .white : Color.accentColor) : .clear).frame(width: 7, height: 7)
-                .frame(width: 12, height: 16, alignment: .leading)
-                .accessibilityLabel(c.isUnread ? "Unread" : "").accessibilityHidden(!c.isUnread)
             AvatarView(sender: model.correspondent(c)).padding(.top, 1).padding(.trailing, 8)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
@@ -466,7 +463,12 @@ struct ConversationRow: View {
             }
         }
         .font(.system(size: 11)).foregroundStyle(isStrong ? Color.white.opacity(0.8) : .secondary)
-        .padding(.leading, 12).padding(.trailing, 14).padding(.vertical, 5)
+        .padding(.leading, 24).padding(.trailing, 14).padding(.vertical, 5)
+        .overlay(alignment: .leading) {
+            if c.isUnread {
+                Circle().fill(isStrong ? .white : Color.accentColor).frame(width: 7, height: 7).padding(.leading, 12).accessibilityLabel("Unread")
+            }
+        }
     }
 
     // Quiet by design: the list should look like any other inbox.

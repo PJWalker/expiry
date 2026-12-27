@@ -13,28 +13,33 @@ struct MainView: View {
     var body: some View {
         @Bindable var model = model
         GeometryReader { window in
-            let top = window.safeAreaInsets.top
             // In a narrow window the list gives way, so the message stays readable.
             let widest = min(560, max(260, window.size.width - (model.showsSidebar ? sidebarWidth : 0) - 325))
             let list = min(listWidth, widest)
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    if model.showsSidebar {
-                        SidebarView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.sidebar)).frame(width: sidebarWidth).background(Style.sidebar)
-                        ColumnDivider(width: $sidebarWidth, range: 185...320)
+            HStack(spacing: 0) {
+                if model.showsSidebar {
+                    VStack(spacing: 0) {
+                        SidebarView()
+                        ActivityView(showsAddAccount: $showsAddAccount)
                     }
-                    ConversationListView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.content)).frame(width: list).background(Style.content)
-                    ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
-                        .padding(.top, top)   // or it would run through the toolbar's buttons
-                    DetailView().padding(.top, top).modifier(UnderToolbar(height: top, color: Style.content)).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                    .frame(width: sidebarWidth).background(Style.sidebar)
+                    ColumnDivider(width: $sidebarWidth, range: 185...320).ignoresSafeArea(edges: .top)
                 }
-                HLine()
-                StatusBar(showsAddAccount: $showsAddAccount)
+                VStack(spacing: 0) {
+                    ConversationListView()
+                    // Without the sidebar, only what needs the user's attention is worth the space.
+                    if !model.showsSidebar { ActivityView(showsAddAccount: $showsAddAccount, onlyProblems: true) }
+                }
+                .frame(width: list).background(Style.content)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
+                ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest)
+                DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
             }
-            .ignoresSafeArea(.container, edges: .top)
+            // The columns scroll under the toolbar, where they blur and fade out.
+            .scrollEdgeEffectStyle(.soft, for: .top)
         }
         .navigationTitle(model.placeTitle)
-        .toolbar { MailToolbar() }
+        .toolbar(id: "mail") { MailToolbar() }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .onAppear {
             model.undoManager = undoManager
@@ -183,44 +188,52 @@ private struct SidebarRow: View {
     }
 }
 
-/// One thin line across the window: problems and progress on the left, the count in the middle.
-struct StatusBar: View {
+/// What the app is doing, and what went wrong, at the bottom of the sidebar. Takes no space when there is nothing to say.
+struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @Binding var showsAddAccount: Bool
+    var onlyProblems = false
+    @State private var activities: [String] = []
 
     var body: some View {
-        ZStack {
-            Text(count)
-            HStack(spacing: 8) {
-                if model.accounts.isEmpty {
-                    Button("Add Account…") { showsAddAccount = true }.buttonStyle(.link)
-                } else if let p = problem {
-                    Label(p, systemImage: "exclamationmark.triangle").lineLimit(1).help(allProblems)
-                        .frame(maxWidth: 380, alignment: .leading)
-                } else if !model.syncing.isEmpty { Text("Checking for mail…") }
-                else if model.isAssessing { Text("Assessing new mail…") }
-                Spacer()
+        VStack(alignment: .leading, spacing: 5) {
+            if model.accounts.isEmpty { Button("Add Account…") { showsAddAccount = true }.buttonStyle(.link) }
+            ForEach(problems, id: \.self) { p in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle").frame(width: 14)
+                    Text(p).lineLimit(3).help(p)
+                }
+            }
+            ForEach(onlyProblems ? [] : activities, id: \.self) { a in
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini).frame(width: 14)
+                    Text(a).lineLimit(1)
+                }
             }
         }
         .font(.system(size: 11)).foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .frame(height: Style.statusBar)
-        .background(Style.content)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, isEmpty ? 0 : 8)
+        .overlay(alignment: .top) { if !isEmpty { HLine() } }
+        .animation(.easeOut(duration: 0.2), value: activities)
+        .animation(.easeOut(duration: 0.2), value: problems)
+        .task(id: running) {
+            // Most checks take a moment. Showing those would only flicker.
+            if !running.isEmpty, activities.isEmpty { try? await Task.sleep(for: .seconds(0.4)) }
+            if !Task.isCancelled { activities = running }
+        }
+    }
+
+    private var isEmpty: Bool { !model.accounts.isEmpty && problems.isEmpty && (onlyProblems || activities.isEmpty) }
+
+    private var running: [String] {
+        (model.syncing.isEmpty ? [] : ["Checking for mail…"]) + (model.isAssessing ? ["Assessing new mail…"] : [])
     }
 
     private var problems: [String] {
         model.problems.sorted { $0.key < $1.key }.map { key, text in
             model.accounts.first { $0.id == key }.map { "\($0.label): \(text)" } ?? text
         }
-    }
-    private var problem: String? { problems.first }
-    private var allProblems: String { problems.joined(separator: "\n") }
-
-    private var count: String {
-        let n = model.conversations.count, unread = model.conversations.filter(\.isUnread).count
-        let selected = model.selected.count
-        if selected > 1 { return "\(selected) of \(n) selected" }
-        return "\(n) \(n == 1 ? "conversation" : "conversations")" + (unread == 0 ? "" : ", \(unread) unread")
     }
 }
 

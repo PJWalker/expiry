@@ -5,7 +5,6 @@ import SwiftUI
 enum Style {
     static let radius: CGFloat = 5
     static let sidebarRow: CGFloat = 24
-    static let statusBar: CGFloat = 24
 
     static let sidebar = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 0.16, alpha: 1) : NSColor(white: 0.945, alpha: 1)
@@ -46,18 +45,23 @@ struct FlatMenu<Content: View>: View {
 
     var body: some View {
         Menu { content } label: {
-            HStack(spacing: 4) {
-                Image(systemName: icon).frame(width: 18)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
+            // A real label, so the customisation sheet and the overflow menu can name it.
+            Label(title, systemImage: icon).labelStyle(IconAndArrow())
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(FlatButtonStyle(width: 38))
         .fixedSize()
         .help(title)
+    }
+}
+
+private struct IconAndArrow: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.frame(width: 18)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).accessibilityHidden(true)
+        }
     }
 }
 
@@ -85,16 +89,6 @@ struct ColumnDivider: View {
                         .onEnded { _ in start = nil })
             }
             .zIndex(1)
-    }
-}
-
-/// A plain strip behind the toolbar's buttons, because a scrolling column runs on underneath them.
-struct UnderToolbar: ViewModifier {
-    let height: CGFloat
-    let color: Color
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .top) { color.frame(height: height).allowsHitTesting(false) }
     }
 }
 
@@ -155,7 +149,7 @@ struct SearchField: View {
             }
         }
         .padding(.horizontal, 5)
-        .frame(minWidth: 120, idealWidth: 280, maxWidth: 320, minHeight: 24, maxHeight: 24)
+        .frame(height: 24)
         .background(isFocused ? Style.content : Style.hover, in: .rect(cornerRadius: Style.radius))
         .overlay { RoundedRectangle(cornerRadius: Style.radius).strokeBorder(Color.accentColor, lineWidth: isFocused ? 2 : 0) }
     }

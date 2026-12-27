@@ -63,6 +63,8 @@ final class AppModel {
     var alert: String?
     /// Goes up when the search field should take the keyboard.
     var searchRequests = 0
+    /// Where the message list is in the window. The search field lines up with it.
+    var listColumn = CGRect.zero
     var showsSidebar = UserDefaults.standard.object(forKey: "sidebar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showsSidebar, forKey: "sidebar") }
     }
@@ -169,6 +171,11 @@ final class AppModel {
     }
 
     func refresh(full: Bool = false) async {
+        if isDemo {
+            syncing = Set(accounts.map(\.id))
+            try? await Task.sleep(for: .seconds(2))
+            syncing = []
+        }
         await withTaskGroup(of: Void.self) { g in
             for a in accounts { g.addTask { _ = await self.sync(a.id, full: full) } }
         }

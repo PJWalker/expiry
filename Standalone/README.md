@@ -59,6 +59,8 @@ The list is grouped by sender, with the sender of the newest message first. The 
 
 Each message takes five lines: sender and time, subject, and three lines of text. Groups start folded, showing their three newest subjects and how many more there are. Select a group to read all its mail in the message pane, in the order of the list; each message is marked as read after a second on screen. Click the arrow, double-click, or press → or ← to unfold and fold it. Archive, delete and the other actions work on a whole selected group, and so does a right-click. A sender with only one message is shown as that message.
 
+Right-click the toolbar, or choose View > Customize Toolbar…, to rearrange it. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
+
 The Dock icon shows how many unread messages are in the Inboxes of all accounts. The icon is drawn in `Icon.svg`.
 
 Remote images are blocked until you ask for them, and scripts in messages never run.

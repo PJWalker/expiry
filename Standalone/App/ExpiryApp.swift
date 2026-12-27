@@ -91,6 +91,7 @@ struct MailCommands: Commands {
             Button("Search Mail") { if isInFront { model.searchRequests += 1 } }
                 .keyboardShortcut("f", modifiers: [.command, .option])
         }
+        ToolbarCommands()   // Customize Toolbar…
         CommandGroup(after: .toolbar) {
             ArrangeMenu(model: model)
             Button(model.showsConversations ? "Show Messages Separately" : "Organize by Conversation") { model.showsConversations.toggle() }

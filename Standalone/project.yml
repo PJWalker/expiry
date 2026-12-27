@@ -11,6 +11,8 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
+    # Application (client) ID of the app's registration with Microsoft. Not a secret. See README.md.
+    MICROSOFT_CLIENT_ID: ""
 packages:
   MailCore:
     path: MailCore
@@ -29,6 +31,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        MicrosoftClientID: $(MICROSOFT_CLIENT_ID)
         CFBundleURLTypes:
           - CFBundleURLName: Email address
             CFBundleTypeRole: Editor

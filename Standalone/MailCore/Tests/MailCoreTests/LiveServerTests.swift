@@ -141,12 +141,13 @@ final class LiveServerTests: XCTestCase {
     /// Greeting, TLS and capabilities of the servers behind the presets. No account is used.
     func testPresetsSpeakTLS() async throws {
         try XCTSkipIf(ProcessInfo.processInfo.environment["TEST_PRESETS"] == nil, "needs the internet")
-        for p in [Provider.gmail, .iCloud, .fastmail, .yahoo] {
+        for p in [Provider.gmail, .iCloud, .fastmail, .yahoo, .microsoft] {
             let s = p.servers(for: "nobody@example.com")
             let c = IMAPClient(transport: try StreamTransport(host: s.imap.host, port: s.imap.port, security: s.imap.security))
             try await c.connect(security: s.imap.security)
             XCTAssertFalse(c.capabilities.isEmpty, "\(p)")
             if p == .gmail { XCTAssertTrue(c.isGmail) }
+            if p == .microsoft { XCTAssertTrue(c.capabilities.contains("AUTH=XOAUTH2")) }
             c.close()
             let features = try await SMTPClient(transport: StreamTransport(host: s.smtp.host, port: s.smtp.port, security: s.smtp.security),
                                                 security: s.smtp.security).features()

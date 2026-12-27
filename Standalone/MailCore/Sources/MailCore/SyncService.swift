@@ -3,10 +3,13 @@ import Foundation
 /// Keeps one account's local copy in step with its server.
 public actor SyncService {
     public typealias MakeTransport = @Sendable (Account.Server) throws -> Transport
+    /// Gets what to sign in with. `refused` is a token the server didn't take, if there is one.
+    public typealias MakeCredential = @Sendable (_ resource: MicrosoftOAuth.Resource, _ refused: String?) async throws -> Credential
 
     public let account: Account
     private let store: MailStore
-    private let password: @Sendable () throws -> String
+    private let credential: MakeCredential
+    private let http: MicrosoftOAuth.HTTP
     private let makeTransport: MakeTransport
     private var client: IMAPClient?
     private var idleClient: IMAPClient?
@@ -19,32 +22,71 @@ public actor SyncService {
     static let batch = 50
     static let inboxLimit = 2000
 
+    public static let streamTransport: MakeTransport = { try StreamTransport(host: $0.host, port: $0.port, security: $0.security) }
+
+    public init(account: Account, store: MailStore, credential: @escaping MakeCredential,
+                makeTransport: @escaping MakeTransport = SyncService.streamTransport, http: @escaping MicrosoftOAuth.HTTP = MicrosoftOAuth.urlSession) {
+        self.account = account; self.store = store; self.credential = credential; self.makeTransport = makeTransport; self.http = http
+    }
+
     public init(account: Account, store: MailStore, password: @escaping @Sendable () throws -> String,
-                makeTransport: @escaping MakeTransport = { try StreamTransport(host: $0.host, port: $0.port, security: $0.security) }) {
-        self.account = account; self.store = store; self.password = password; self.makeTransport = makeTransport
+                makeTransport: @escaping MakeTransport = SyncService.streamTransport) {
+        self.init(account: account, store: store, credential: { _, _ in .password(try password()) }, makeTransport: makeTransport)
     }
 
     // MARK: Connection
 
     /// Tries an account's settings without saving anything.
-    public static func verify(_ account: Account, password: String) async throws {
-        let c = IMAPClient(transport: try StreamTransport(host: account.imap.host, port: account.imap.port, security: account.imap.security))
+    public static func verify(_ account: Account, credential: @escaping MakeCredential, makeTransport: @escaping MakeTransport = SyncService.streamTransport) async throws {
         do {
-            try await c.connect(security: account.imap.security)
-            try await c.login(user: account.username, password: password)
-        } catch { c.close(); throw error }
-        await c.logout()
-        try await SMTPClient(transport: StreamTransport(host: account.smtp.host, port: account.smtp.port, security: account.smtp.security),
-                             security: account.smtp.security).verify(user: account.username, password: password)
+            let c = try await signedIn(account, credential, makeTransport)
+            // Microsoft can accept the sign-in and only then refuse the mailbox.
+            do { _ = try await c.listMailboxes() } catch { c.close(); throw error }
+            await c.logout()
+        } catch let e as MailError where account.usesMicrosoft {
+            throw MailError.missing("\(e.localizedDescription) Check that IMAP is allowed: in Outlook.com's settings under Mail > Forwarding and IMAP, or by your company's administrator.")
+        }
+        do {
+            try await withFreshCredential(credential) { cred in
+                try await SMTPClient(transport: makeTransport(account.smtp), security: account.smtp.security).verify(user: account.username, cred)
+            }
+        } catch let e as MailError where account.usesMicrosoft && e.isSMTPDisabled {
+            _ = try await credential(.graph, nil)   // mail will go out this way instead
+        }
     }
 
-    private func newClient() async throws -> IMAPClient {
-        let c = IMAPClient(transport: try makeTransport(account.imap))
-        do {
-            try await c.connect(security: account.imap.security)
-            try await c.login(user: account.username, password: try password())
-        } catch { c.close(); throw error }
-        return c
+    /// Runs `body`, once more with a new token if the server refuses the first one. Passwords aren't tried twice.
+    private static func withFreshCredential<T>(_ credential: MakeCredential, _ body: (Credential) async throws -> T) async throws -> T {
+        let first = try await credential(.mail, nil)
+        do { return try await body(first) } catch let e as MailError {
+            guard case .authentication = e, !e.isSMTPDisabled, case .token(let refused) = first else { throw e }
+            return try await body(try await credential(.mail, refused))
+        }
+    }
+
+    private static func signedIn(_ account: Account, _ credential: MakeCredential, _ makeTransport: MakeTransport) async throws -> IMAPClient {
+        try await withFreshCredential(credential) { cred in
+            let c = IMAPClient(transport: try makeTransport(account.imap))
+            do {
+                try await c.connect(security: account.imap.security)
+                try await c.login(user: account.username, cred)
+            } catch { c.close(); throw error }
+            return c
+        }
+    }
+
+    private func newClient() async throws -> IMAPClient { try await Self.signedIn(account, credential, makeTransport) }
+
+    private func listMailboxes(_ c: IMAPClient) async throws -> [MailboxInfo] {
+        let boxes = try await c.listMailboxes()
+        return account.usesMicrosoft ? boxes.filter { !Self.isExchangeFolder($0) } : boxes
+    }
+
+    /// Exchange also lists folders that hold no mail, such as the calendar.
+    static func isExchangeFolder(_ box: MailboxInfo) -> Bool {
+        let top = box.name.components(separatedBy: box.delimiter ?? "/")[0].lowercased()
+        return box.role == nil && ["calendar", "contacts", "tasks", "notes", "journal", "outbox", "sync issues", "conversation history",
+                                   "conversation action settings", "quick step settings", "rss feeds", "rss subscriptions"].contains(top)
     }
 
     private func connected() async throws -> IMAPClient {
@@ -54,7 +96,7 @@ public actor SyncService {
             client?.close()
             let c = try await newClient()
             client = c
-            let boxes = try await c.listMailboxes()
+            let boxes = try await listMailboxes(c)
             store.updateState(account.id) { $0.mailboxes = boxes; $0.isGmail = c.isGmail }
             await connectLock.release()
             return c
@@ -312,7 +354,7 @@ public actor SyncService {
             var path = store.state(account.id).path(for: role)
             if path == nil, role == .archive {
                 try await c.createMailbox("Archive")
-                let boxes = try await c.listMailboxes()
+                let boxes = try await listMailboxes(c)
                 store.updateState(account.id) { $0.mailboxes = boxes }
                 path = store.state(account.id).path(for: role)
             }
@@ -339,13 +381,22 @@ public actor SyncService {
 
     public func send(_ message: OutgoingMessage, replyingTo: String? = nil, replacingDraft: String? = nil) async throws {
         let data = message.encoded()
-        try await SMTPClient(transport: try makeTransport(account.smtp), security: account.smtp.security)
-            .send(data, from: account.address.email, to: message.recipients.map(\.email), user: account.username, password: try password())
+        do {
+            try await Self.withFreshCredential(credential) { cred in
+                try await SMTPClient(transport: try makeTransport(account.smtp), security: account.smtp.security)
+                    .send(data, from: account.address.email, to: message.recipients.map(\.email), user: account.username, cred)
+            }
+        } catch let e as MailError where account.usesMicrosoft && e.isSMTPDisabled {
+            // Refused while signing in, so nothing has gone out yet.
+            guard case .token(let token) = try await credential(.graph, nil) else { throw e }
+            try await GraphSender(http: http).send(message.encoded(includeBcc: true), token: token)
+        }
         // The mail is out. Nothing below may look like a failed send, or it would be sent twice.
         if let replyingTo { store.setAnswered(replyingTo) }
         if let replacingDraft { store.trash([replacingDraft]) }
-        if let c = try? await connected(), !c.isGmail, let sent = store.state(account.id).path(for: .sent) {
-            try? await c.append(data, to: sent, flags: ["\\Seen"])   // Gmail files sent mail itself
+        // Gmail and Microsoft file sent mail themselves.
+        if !account.usesMicrosoft, let c = try? await connected(), !c.isGmail, let sent = store.state(account.id).path(for: .sent) {
+            try? await c.append(data, to: sent, flags: ["\\Seen"])
         }
     }
 
@@ -360,13 +411,17 @@ public actor SyncService {
     public func createLabel(_ name: String) async throws {
         let c = try await connected()
         try await c.createMailbox(ModifiedUTF7.encode(name))
-        let boxes = try await c.listMailboxes()
+        let boxes = try await listMailboxes(c)
         store.updateState(account.id) { $0.mailboxes = boxes }
     }
 }
 
 extension MailError {
     var isMissing: Bool { if case .missing = self { true } else { false } }
+    /// Microsoft turns SMTP off for new Outlook.com mailboxes, and many companies do too.
+    var isSMTPDisabled: Bool {
+        if case .authentication(let s) = self { s.localizedCaseInsensitiveContains("SmtpClientAuthentication is disabled") } else { false }
+    }
 }
 
 extension Array {

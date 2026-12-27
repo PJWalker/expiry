@@ -44,13 +44,16 @@ They only decide when there is clear evidence. The first that fits wins.
 - It runs only while the app is open. Closing the window is fine; quitting isn't.
 
 ## Accounts
-Gmail, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add several and they share one Inbox.
+Gmail, Outlook.com, Microsoft 365, iCloud, Fastmail, Yahoo and any IMAP server with password sign-in. Add several and they share one Inbox.
 
 - **Gmail** uses real Gmail labels and conversations. It needs an [app password](https://myaccount.google.com/apppasswords), which requires 2-Step Verification. A Google Workspace admin can turn these off.
 - **Other servers** have folders, so a message has one label: its folder. Archive moves it to Archive, which is created if it's missing.
-- Outlook.com and Microsoft 365 don't work: they need Microsoft's own sign-in.
+- **Outlook.com and Microsoft 365** use Microsoft's own sign-in page, so the app never sees the password. The app must be registered with Microsoft first, as below.
+  - Outlook.com: turn on IMAP in its settings, under Mail > Forwarding and IMAP.
+  - Work and school accounts: an administrator may have to approve the app, and can turn IMAP off.
+  - Microsoft turns SMTP off for many mailboxes. Mail then goes out through Microsoft Graph, up to 3 MB with attachments.
 
-Passwords are kept in the Keychain. Mail is stored in the app's sandbox container.
+Passwords and Microsoft's sign-in tokens are kept in the Keychain. Mail is stored in the app's sandbox container.
 
 ## Mail's habits
 ⌘N new, ⌘R reply, ⇧⌘R reply all, ⇧⌘F forward, ⇧⌘D send, ⌃⌘A archive, ⌫ delete (in the list), ⇧⌘U read/unread, ⇧⌘L flag, ⇧⌘J junk, ⇧⌘N get mail, ⌘1–7 mailboxes, ⌘Z undo, ⌥⌘F search. Swipe right to mark as read, left to archive, flag or delete. Drag conversations onto labels.
@@ -69,6 +72,16 @@ Remote images are blocked until you ask for them, and scripts in messages never 
 - Writing is plain text only. No signatures, no undo send.
 - Due dates and expiry decisions stay on this Mac. They don't sync.
 - The first download covers 90 days, plus everything flagged or still in the Inbox (up to 2,000). "Load Older Mail" goes back further, and pressing Return in the search field searches the server.
+
+## Register with Microsoft
+Needed once, and only for Outlook.com and Microsoft 365. It needs a Microsoft Entra directory. A personal Microsoft account no longer has one by itself; signing up for Azure creates one.
+
+1. Open [App registrations](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) and choose New registration.
+2. Name it Expiry. For account types, choose any organisational directory and personal Microsoft accounts.
+3. Under Authentication, add the iOS / macOS platform with the bundle ID `com.example.expiry.mail`. The redirect URI must be `msauth.com.example.expiry.mail://auth`.
+4. Copy the Application (client) ID from the overview into `MICROSOFT_CLIENT_ID` in `project.yml`, then build again. It isn't a secret, and no client secret is needed.
+
+The permissions are asked for at sign-in: `IMAP.AccessAsUser.All`, `SMTP.Send` and Graph's `Mail.Send`.
 
 ## Build
 ```

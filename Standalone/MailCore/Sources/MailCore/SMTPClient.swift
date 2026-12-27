@@ -40,21 +40,21 @@ public struct SMTPClient {
     }
 
     /// Connects and signs in without sending anything, to check an account's settings.
-    public func verify(user: String, password: String) async throws {
+    public func verify(user: String, _ credential: Credential) async throws {
         let r = Reader(transport)
         defer { transport.close() }
         try await open(r)
-        try await signIn(r, user, password)
+        try await signIn(r, user, credential)
         _ = try? await command(r, "QUIT", expect: 2)
     }
 
-    public func send(_ message: Data, from: String, to: [String], user: String, password: String) async throws {
+    public func send(_ message: Data, from: String, to: [String], user: String, _ credential: Credential) async throws {
         guard !to.isEmpty else { throw MailError.missing("Add at least one recipient.") }
         for a in [from] + to where !Address(email: a).isValid { throw MailError.missing("“\(a)” isn't a valid address.") }
         let r = Reader(transport)
         defer { transport.close() }
         try await open(r)
-        try await signIn(r, user, password)
+        try await signIn(r, user, credential)
         try await command(r, "MAIL FROM:<\(from)>", expect: 2)
         // All or nothing: a refused recipient stops the send before any content goes out.
         for a in Set(to).sorted() { try await command(r, "RCPT TO:<\(a)>", expect: 2) }
@@ -77,16 +77,19 @@ public struct SMTPClient {
         }
     }
 
-    private func signIn(_ r: Reader, _ user: String, _ password: String) async throws {
+    private func signIn(_ r: Reader, _ user: String, _ credential: Credential) async throws {
         let features = try await command(r, "EHLO localhost", expect: 2).map { $0.uppercased() }
         guard let auth = features.first(where: { $0.hasPrefix("AUTH") }) else {
             if security == .none { return }
             throw MailError.authentication("the server offers no sign-in method.")
         }
         do {
-            if auth.contains("PLAIN") {
+            switch credential {
+            case .token(let token):
+                try await command(r, "AUTH XOAUTH2 " + Credential.xoauth2(user: user, token: token), expect: 2)
+            case .password(let password) where auth.contains("PLAIN"):
                 try await command(r, "AUTH PLAIN " + Data("\0\(user)\0\(password)".utf8).base64EncodedString(), expect: 2)
-            } else {
+            case .password(let password):
                 try await command(r, "AUTH LOGIN", expect: 3)
                 try await command(r, Data(user.utf8).base64EncodedString(), expect: 3)
                 try await command(r, Data(password.utf8).base64EncodedString(), expect: 2)

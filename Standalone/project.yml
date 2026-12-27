@@ -1,6 +1,8 @@
 # Generate the Xcode project with: brew install xcodegen && xcodegen
 name: Expiry
 options:
+  fileTypes:
+    icon: {file: true, buildPhase: resources}   # Icon Composer's layered icon is a folder, but one file to Xcode
   bundleIdPrefix: com.example.expiry
   deploymentTarget:
     macOS: "26.0"   # the on-device model needs macOS 26
@@ -29,7 +31,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        NSContactsUsageDescription: Expiry suggests people in your contacts when you address a message. Your contacts stay on this Mac.
+        NSContactsUsageDescription: Expiry shows the photos of people in your contacts next to their mail, and suggests their addresses when you write. Your contacts stay on this Mac.
         CFBundleURLTypes:
           - CFBundleURLName: Email address
             CFBundleTypeRole: Editor

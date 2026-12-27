@@ -13,10 +13,11 @@ final class Avatars {
     private var people: [String: NSImage] = [:]      // by address
     private var logos: [String: NSImage] = [:]       // by domain
     var fetchesLogos = UserDefaults.standard.object(forKey: "logos") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(fetchesLogos, forKey: "logos"); asked = [] ; if !fetchesLogos { logos = [:] } }
+        didSet { UserDefaults.standard.set(fetchesLogos, forKey: "logos"); asked = [:]; if !fetchesLogos { logos = [:] } }
     }
 
-    @ObservationIgnored private var asked: Set<String> = []
+    /// When each domain was last asked for.
+    @ObservationIgnored private var asked: [String: Date] = [:]
     @ObservationIgnored let isDemo: Bool
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let loader: LogoLoader
@@ -45,7 +46,10 @@ final class Avatars {
     func load(_ email: String, own: Set<String>) async {
         guard !isDemo, fetchesLogos, let domain = SenderIdentity.organisation(email), logos[domain] == nil,
               // Colleagues would all look the same.
-              !own.contains(where: { SenderIdentity.organisation($0) == domain }), asked.insert(domain).inserted else { return }
+              !own.contains(where: { SenderIdentity.organisation($0) == domain }),
+              // Again after a while, as the Mac may have been offline. The loader remembers sites that have none.
+              asked[domain].map({ $0.timeIntervalSinceNow < -600 }) ?? true else { return }
+        asked[domain] = Date()
         // Not the row's own task: that ends when the row scrolls away, and the answer is still wanted.
         Task {
             if let data = await loader.logo(of: domain), fetchesLogos { logos[domain] = NSImage(data: data) }

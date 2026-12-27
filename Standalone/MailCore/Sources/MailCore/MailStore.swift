@@ -45,6 +45,7 @@ public final class MailStore: @unchecked Sendable {
     private var states: [String: AccountState] = [:]
     private var _accounts: [Account] = []
     private var _rules: [Rule] = []
+    private var _unsubscribed: [String: Date] = [:]
     private var changeHandler: (@Sendable () -> Void)?
     public var loggingEnabled = true
 
@@ -61,6 +62,7 @@ public final class MailStore: @unchecked Sendable {
         """)
         _accounts = db.value("accounts") ?? []
         _rules = db.value("rules") ?? []
+        _unsubscribed = db.value("unsubscribed") ?? [:]
         states = db.value("states") ?? [:]
         for (_, m) in db.rows("messages", as: MessageRecord.self) { index(m) }
         for (seq, var op) in db.rows("ops", as: PendingOp.self) { op.seq = Int64(seq) ?? 0; opsBySeq[op.seq] = op }
@@ -223,6 +225,7 @@ public final class MailStore: @unchecked Sendable {
             var added: [MessageRecord] = []
             // The account may have been removed while this was on its way.
             guard _accounts.contains(where: { $0.id == accountID }) else { return [] }
+            let snoozed = byID.values.filter { $0.accountID == accountID && $0.snoozedUntil != nil }.map(\.id)
             db.transaction {
                 for f in fetched where !f.flags.contains("\\deleted") {
                     guard let raw = f.body, byLocation["\(accountID)|\(mailbox.path)|\(f.uid)"] == nil else { continue }
@@ -232,6 +235,14 @@ public final class MailStore: @unchecked Sendable {
                     save(m, replacing: nil)
                     saveRaw(raw, id: m.id, complete: f.size.map { raw.count >= $0 } ?? false)
                     added.append(m)
+                    // An answer brings its snoozed conversation back, as in Gmail.
+                    guard m.isInInbox else { continue }
+                    for old in snoozed.compactMap({ byID[$0] }) where old.threadKey == m.threadKey && old.received < m.received && old.snoozedUntil != nil {
+                        var awake = old
+                        awake.snoozedUntil = nil
+                        if !awake.isHandled { awake.expiry?.giveGrace(now: Date()) }
+                        save(awake, replacing: old)
+                    }
                 }
             }
             return added
@@ -314,6 +325,9 @@ public final class MailStore: @unchecked Sendable {
                             m.expiry?.reason = nil
                         }
                         m.expiredAt = nil
+                    } else {
+                        m.snoozedUntil = nil
+                        m.returnedAt = nil
                     }
                     if old.isHandled, !m.isHandled { m.expiry?.giveGrace(now: Date()) }
                     if m != old { save(m, replacing: old); any = true }
@@ -375,6 +389,7 @@ public final class MailStore: @unchecked Sendable {
                     guard let old = byID[id] else { continue }
                     var m = old
                     let actions = change(&m, states[old.accountID]?.isGmail ?? false)
+                    if !m.isInInbox { m.snoozedUntil = nil; m.returnedAt = nil }
                     if old.isHandled, !m.isHandled { m.expiry?.giveGrace(now: now) }
                     if m != old { save(m, replacing: old) }
                     for a in actions { enqueue(m, a) }
@@ -398,6 +413,7 @@ public final class MailStore: @unchecked Sendable {
     /// Bringing a message back is a decision to keep it.
     public func moveToInbox(_ ids: [String]) {
         act(ids) { m, gmail in
+            m.snoozedUntil = nil
             guard !m.isInInbox else { return [] }
             let wasHidden = m.isHidden
             m.expiredAt = nil
@@ -476,6 +492,28 @@ public final class MailStore: @unchecked Sendable {
         update(where: { ids.contains($0.id) }, now: now) { $0.due = due }
     }
 
+    /// Hides Inbox mail until `until`, or shows it again if that is nil.
+    public func setSnooze(_ ids: [String], _ until: Date?, now: Date = Date()) {
+        update(where: { ids.contains($0.id) && $0.isInInbox }, now: now) { $0.snoozedUntil = until; $0.returnedAt = nil }
+    }
+
+    /// Brings back mail whose time has come. The newest message of each conversation returns unread, at the top of the list.
+    /// Returns those.
+    public func wakeSnoozed(now: Date = Date()) -> [MessageRecord] {
+        let ready = messages { ($0.snoozedUntil ?? .distantFuture) <= now }
+        guard !ready.isEmpty else { return [] }
+        let newest = Set(Dictionary(grouping: ready, by: { $0.accountID + "|" + $0.threadKey }).values.compactMap { $0.max { $0.received < $1.received }?.id })
+        act(ready.map(\.id), now: now) { m, _ in
+            m.snoozedUntil = nil
+            guard newest.contains(m.id) else { return [] }
+            m.returnedAt = now
+            guard m.seen else { return [] }
+            m.seen = false
+            return [.flag("\\Seen", false)]
+        }
+        return newest.compactMap(message).sorted { $0.received > $1.received }
+    }
+
     /// The user's own decision about how long messages matter.
     public func overrideExpiry(_ ids: [String], _ category: Expiry.Category, until: Date? = nil, now: Date = Date()) {
         update(where: { ids.contains($0.id) }, now: now) { m in
@@ -527,8 +565,28 @@ public final class MailStore: @unchecked Sendable {
             if m.flagged != old.flagged { actions.append(.flag("\\Flagged", old.flagged)) }
             m.labels = old.labels; m.seen = old.seen; m.flagged = old.flagged
             m.due = old.due; m.expiry = old.expiry; m.expiredAt = old.expiredAt
+            m.snoozedUntil = old.snoozedUntil; m.returnedAt = old.returnedAt
             return actions
         }
+    }
+
+    // MARK: Unsubscribing
+
+    /// When the user unsubscribed from each sender, by address.
+    public var unsubscribed: [String: Date] { sync { _unsubscribed } }
+
+    public func setUnsubscribed(_ address: String, at date: Date = Date()) {
+        sync {
+            _unsubscribed[address.lowercased()] = date
+            db.set("unsubscribed", _unsubscribed)
+        }
+        changed()
+    }
+
+    /// How many of a sender's messages have expired, among those on this Mac.
+    public func expiredCount(from address: String) -> Int {
+        let a = address.lowercased()
+        return messages { $0.expiredAt != nil && !$0.isInInbox && $0.from.email.lowercased() == a }.count
     }
 
     // MARK: Log

@@ -88,10 +88,8 @@ public struct BuiltInRules {
 
         // From here on a message can expire within a day, so a document is a reason to stop.
         if !m.hasAttachments {
-            if !isBooking, text.count < 2500, (subject + "\n" + text.prefix(600)).has(Pattern.code), text.has(#"(?<![\d.,$£€#/-])(\d{4,8}|\d{3}[ -]\d{3})(?![\d/-]|[.,]\d)"#) {
-                return fleeting("A one-time code.")
-            }
-            if subject.has(Pattern.link), text.has(Pattern.shortLived) { return fleeting("A link that works for a short time.") }
+            if !isBooking, hasCode { return fleeting("A one-time code.") }
+            if hasShortLivedLink { return fleeting("A link that works for a short time.") }
             if subject.has(Pattern.parcel), !subject.has(Pattern.parcelTrouble) { return fleeting("A delivery update.") }
             if isAutomatic || isBulk, subject.has(Pattern.feedback) { return fleeting("Asks for a review or feedback.") }
             if isAutomatic || isBulk, subject.has(Pattern.live) { return fleeting("Something that is live now.") }
@@ -102,6 +100,14 @@ public struct BuiltInRules {
         }
         return .deferred(facts: facts)
     }
+
+    private var hasCode: Bool {
+        text.count < 2500 && (subject + "\n" + text.prefix(600)).has(Pattern.code) && text.has(#"(?<![\d.,$£€#/-])(\d{4,8}|\d{3}[ -]\d{3})(?![\d/-]|[.,]\d)"#)
+    }
+    private var hasShortLivedLink: Bool { subject.has(Pattern.link) && text.has(Pattern.shortLived) }
+
+    /// Fleeting, but the user is probably waiting for it right now.
+    public var isSignInHelp: Bool { hasCode || hasShortLivedLink }
 
     private var facts: [String] {
         var f: [String] = []

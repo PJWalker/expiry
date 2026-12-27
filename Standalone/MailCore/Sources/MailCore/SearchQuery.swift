@@ -132,6 +132,7 @@ public struct SearchQuery: Hashable, Sendable {
         case .from(let s): return contains([m.from], s)
         case .to(let s): return contains(m.to + m.cc, s)
         case .subject(let s): return m.subject.lowercased().contains(s)
+        case .label("inbox"): return MailView.inbox.contains(m)   // not while it's snoozed
         case .label(let s): return m.labels.contains { names($0, s) }
         case .hasAttachment: return m.hasAttachments
         case .gmailOnly: return false

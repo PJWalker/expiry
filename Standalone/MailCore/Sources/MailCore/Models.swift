@@ -129,6 +129,10 @@ public struct MessageRecord: Codable, Identifiable, Hashable, Sendable {
     public var expiredAt: Date?
     /// What the user answered to the invitation in it.
     public var inviteResponse: Invitation.Response?
+    /// Hidden from the Inbox until then. The server knows nothing of it, so other apps still show the message.
+    public var snoozedUntil: Date?
+    /// When it came back from being snoozed. The list treats that as its arrival.
+    public var returnedAt: Date?
 
     public init(accountID: String, mailbox: String, uid: UInt32, messageID: String, from: Address, subject: String,
                 received: Date, labels: Set<String>) {
@@ -140,7 +144,8 @@ public struct MessageRecord: Codable, Identifiable, Hashable, Sendable {
     public var isInInbox: Bool { labels.contains(Label.inbox) }
     public var isHidden: Bool { labels.contains(Label.trash) || labels.contains(Label.junk) }
     /// Handled mail is never archived by expiry.
-    public var isHandled: Bool { !isInInbox || flagged || due != nil }
+    public var isHandled: Bool { !isInInbox || flagged || due != nil || snoozedUntil != nil }
+    public var arrived: Date { returnedAt ?? received }
     /// When expiry will archive it, if it still applies.
     public var expiresAt: Date? { isHandled ? nil : expiry?.archiveAt }
     public var userLabels: [String] { labels.filter(Label.isUser).sorted() }
@@ -148,7 +153,7 @@ public struct MessageRecord: Codable, Identifiable, Hashable, Sendable {
 
 /// What the list shows.
 public enum MailView: Hashable, Codable, Sendable {
-    case inbox, flagged, due, expiring, expired, sent, drafts, all, junk, trash
+    case inbox, flagged, due, snoozed, expiring, expired, sent, drafts, all, junk, trash
     case label(String)
 
     public var title: String {
@@ -156,6 +161,7 @@ public enum MailView: Hashable, Codable, Sendable {
         case .inbox: "Inbox"
         case .flagged: "Flagged"
         case .due: "Due"
+        case .snoozed: "Snoozed"
         case .expiring: "Expiring"
         case .expired: "Expired"
         case .sent: "Sent"
@@ -175,9 +181,10 @@ public enum MailView: Hashable, Codable, Sendable {
         }
         guard !m.isHidden else { return false }
         return switch self {
-        case .inbox: m.isInInbox
+        case .inbox: m.isInInbox && m.snoozedUntil == nil
         case .flagged: m.flagged
         case .due: m.due != nil
+        case .snoozed: m.isInInbox && m.snoozedUntil != nil
         case .expiring: m.expiresAt != nil
         case .expired: m.expiredAt != nil && !m.isInInbox
         case .sent: m.labels.contains(Label.sent)
@@ -200,6 +207,9 @@ public struct Conversation: Identifiable, Hashable, Sendable {
     }
 
     public var latest: MessageRecord { matching.last ?? messages[messages.count - 1] }
+    /// When its newest message arrived, or came back from being snoozed.
+    public var arrived: Date { matching.map(\.arrived).max() ?? latest.arrived }
+    public var snoozedUntil: Date? { messages.compactMap(\.snoozedUntil).min() }
     public var subject: String { messages[0].subject.isEmpty ? "(No Subject)" : messages[0].subject }
     public var isUnread: Bool { messages.contains { !$0.seen } }
     public var isFlagged: Bool { messages.contains { $0.flagged } }
@@ -240,6 +250,6 @@ public struct Conversation: Identifiable, Hashable, Sendable {
                          messages: threads[key]!.sorted { $0.received < $1.received },
                          matching: matching.sorted { $0.received < $1.received })
         }
-        .sorted { ($0.latest.received, $0.id) > ($1.latest.received, $1.id) }
+        .sorted { ($0.arrived, $0.id) > ($1.arrived, $1.id) }
     }
 }

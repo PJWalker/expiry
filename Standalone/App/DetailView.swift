@@ -64,6 +64,7 @@ struct MailToolbar: CustomizableToolbarContent {
                 button(model.selectionIsFlagged ? "Unflag" : "Flag", model.selectionIsFlagged ? "flag.fill" : "flag") { model.toggleFlag() }.disabled(none)
             }
             item("due") { FlatMenu(title: "Due Date", icon: "calendar") { DueMenu(conversations: model.selected).environment(model) }.disabled(none) }
+            item("snooze") { FlatMenu(title: "Snooze", icon: "clock") { SnoozeMenu(conversations: model.selected).environment(model) }.disabled(none || !model.selectionIsInInbox) }
             item("expiry") { FlatMenu(title: "Expiry", icon: "hourglass") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none) }
             item("label") { FlatMenu(title: "Label or Move", icon: "tag") { LabelMenus(conversations: model.selected).environment(model) }.disabled(none) }
         }
@@ -235,7 +236,7 @@ struct GroupView: View {
                     Text(c.subject).font(.system(size: 13, weight: .semibold)).textSelection(.enabled)
                         .padding(.horizontal, 16).padding(.top, 10)
                     ForEach(c.messages) { m in
-                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching) {
+                        MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching, offersUnsubscribe: firsts.contains(m.id)) {
                             if closed.remove(m.id) == nil { closed.insert(m.id) }
                         }
                         .modifier(ReadWhenSeen(isUnread: !m.seen, appeared: { seen.insert(m.id) }) { model.markRead(m) })
@@ -249,6 +250,12 @@ struct GroupView: View {
             .padding(.bottom, 12)
         }
         .onAppear { order = Dictionary(group.conversations.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    }
+
+    /// The first message of each sender. Offering to unsubscribe on every one of a newsletter's issues would be noise.
+    private var firsts: Set<String> {
+        var senders = Set<String>()
+        return Set(conversations.flatMap(\.messages).filter { senders.insert($0.from.email.lowercased()).inserted }.map(\.id))
     }
 
     /// Mail that has arrived since comes first.
@@ -285,6 +292,7 @@ struct MessageCard: View {
     let message: MessageRecord
     let isOpen: Bool
     var loads = true
+    var offersUnsubscribe = true
     let toggle: () -> Void
 
     @State private var content: MIMEPart.Content?
@@ -292,6 +300,7 @@ struct MessageCard: View {
     @State private var height: CGFloat = 80
     @State private var blockedRemote = false
     @State private var invitation: Invitation?
+    @State private var unsubscribe: [Unsubscribe] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -299,6 +308,7 @@ struct MessageCard: View {
             if isOpen {
                 ExpiryLine(message: message)
                 if let invitation { InvitationView(invitation: invitation, message: message) }
+                if offersUnsubscribe, !unsubscribe.isEmpty { UnsubscribeLine(message: message, ways: unsubscribe) }
                 if blockedRemote, !loadsRemote {
                     HStack {
                         Text("Remote images are blocked, so the sender can't tell you opened this.").foregroundStyle(.secondary)
@@ -321,6 +331,7 @@ struct MessageCard: View {
         }
         .task(id: isOpen && loads) {
             guard isOpen, loads, content == nil else { return }
+            unsubscribe = await model.waysToUnsubscribe(from: message)
             do {
                 let c = try await model.content(of: message)
                 invitation = Invitation.find(in: c.attachments)
@@ -408,9 +419,11 @@ struct ExpiryLine: View {
     var body: some View {
         if let text {
             HStack(spacing: 6) {
-                Image(systemName: message.due != nil ? "calendar" : "hourglass")
+                Image(systemName: message.snoozedUntil != nil ? "clock" : message.due != nil ? "calendar" : "hourglass")
                 Text(text)
-                if message.expiresAt != nil {
+                if message.snoozedUntil != nil {
+                    Button("Return to Inbox Now") { model.snooze([only], until: nil) }.buttonStyle(.link)
+                } else if message.expiresAt != nil {
                     Button("Keep") { model.setExpiry([only], .needsAttention) }.buttonStyle(.link)
                 } else if message.expiredAt != nil, !message.isInInbox {
                     Button("Move to Inbox") { model.moveToInbox([only]) }.buttonStyle(.link)
@@ -425,11 +438,52 @@ struct ExpiryLine: View {
 
     private var text: String? {
         let reason = message.expiry?.reason.map { " · \($0)" } ?? ""
+        if let until = message.snoozedUntil { return "Snoozed until \(Dates.full(until))" }
         if let due = message.due { return "Due \(Dates.day(due))" }
         if !message.isInInbox { return message.expiredAt.map { "Expired \(Dates.full($0))\(reason)" } }
         if let at = message.expiresAt { return "Expires \(Dates.full(at))\(reason)" }
         if message.flagged { return nil }
         if message.expiry?.category == .needsAttention, message.expiry?.source != .user { return "Won't expire\(reason)" }
         return nil
+    }
+}
+
+/// Offers to leave a mailing list, more plainly once its mail keeps expiring.
+struct UnsubscribeLine: View {
+    @Environment(AppModel.self) private var model
+    let message: MessageRecord
+    let ways: [Unsubscribe]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "newspaper")
+            Text(text)
+            if model.unsubscribing.contains(sender) {
+                ProgressView().controlSize(.mini)
+            } else if isOffered {
+                Button(done == nil ? "Unsubscribe" : "Unsubscribe Again") { Task { await model.unsubscribe(from: message, ways) } }
+                    .buttonStyle(.link).help(help)
+            }
+        }
+        .font(.system(size: 11)).foregroundStyle(.secondary)
+    }
+
+    private var sender: String { message.from.email.lowercased() }
+    private var done: Date? { _ = model.revision; return model.store.unsubscribed[sender] }
+    /// Lists get ten days to stop, as US law allows them.
+    private var isOffered: Bool { done.map { message.received > $0.addingTimeInterval(10 * 86_400) } ?? true }
+
+    private var text: String {
+        if let done { return "You unsubscribed on \(done.formatted(date: .abbreviated, time: .omitted))" }
+        let expired = model.store.expiredCount(from: sender)
+        return expired >= 3 ? "\(expired) messages from this sender have expired unhandled" : "Mailing list"
+    }
+
+    private var help: String {
+        switch ways.first {
+        case .request: "Asks the sender to take you off the list"
+        case .mail(let to, _, _): "Sends an email to \(to)"
+        case .page, nil: "Opens the sender's web page"
+        }
     }
 }

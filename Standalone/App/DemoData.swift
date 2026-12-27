@@ -24,10 +24,10 @@ enum DemoData {
         var uid: UInt32 = 0
         @discardableResult
         func add(_ account: Account, _ from: String, _ subject: String, _ body: String, hours: Double, thread: String? = nil, labels: [String] = ["\\Inbox"],
-                 seen: Bool = true, html: Bool = false, type: String? = nil, _ category: Expiry.Category? = nil, days: Double = 0, reason: String = "") -> String {
+                 seen: Bool = true, html: Bool = false, list: Bool = false, type: String? = nil, _ category: Expiry.Category? = nil, days: Double = 0, reason: String = "") -> String {
             uid += 1
             let received = Date().addingTimeInterval(-hours * 3600)
-            let raw = "From: \(from)\r\nTo: \(account.address.full)\r\nSubject: \(subject)\r\nMessage-ID: <\(uid)@demo.example>\r\nContent-Type: \(type ?? "text/\(html ? "html" : "plain"); charset=utf-8")\r\n\r\n\(body)"
+            let raw = "From: \(from)\r\nTo: \(account.address.full)\r\nSubject: \(subject)\r\nMessage-ID: <\(uid)@demo.example>\r\n\(list ? "List-Unsubscribe: <https://fold.example/leave>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n" : "")Content-Type: \(type ?? "text/\(html ? "html" : "plain"); charset=utf-8")\r\n\r\n\(body)"
             let gmail = account.id == g.id
             var f = FetchedMessage(uid: uid, flags: seen ? ["\\seen"] : [], internalDate: received, size: raw.utf8.count, body: Data(raw.utf8))
             f.gmailThreadID = gmail ? thread ?? "\(uid)" : nil
@@ -68,14 +68,20 @@ enum DemoData {
 
         """, hours: 5, seen: false, type: "multipart/mixed; boundary=part", .dated, days: 3, reason: "Has a calendar event.")
         let flagged = add(w, "Building Office <office@building.example>", "Boiler inspection next week", "The annual inspection is next Tuesday. Please leave access to the cupboard in the hall.", hours: 20)
-        add(g, "The Weekly Fold <hello@fold.example>", "Ten paper planes that really fly", "This week: ten designs, one sheet of paper each, and a glider that stays up for twelve seconds.", hours: 15, .fleeting, reason: "A newsletter with nothing to act on.")
+        add(g, "The Weekly Fold <hello@fold.example>", "Ten paper planes that really fly", "This week: ten designs, one sheet of paper each, and a glider that stays up for twelve seconds.", hours: 15, list: true, .fleeting, reason: "A newsletter with nothing to act on.")
         for (i, subject) in ["A kite from a single sheet", "Folding maps back the way they came", "Paper boats, tested in the rain", "The crane, step by step", "Which paper folds best?"].enumerated() {
-            add(g, "The Weekly Fold <hello@fold.example>", subject, "This week we fold, unfold and fold again, with notes from readers who tried it at home and a short list of the paper they liked best. There is a printable sheet at the end, and a slower version for anyone who is new to this. Next week: something that floats, something that flies and something that does neither but looks good on a shelf.", hours: 40 + Double(i) * 24, .needsAttention)
+            add(g, "The Weekly Fold <hello@fold.example>", subject, "This week we fold, unfold and fold again, with notes from readers who tried it at home and a short list of the paper they liked best. There is a printable sheet at the end, and a slower version for anyone who is new to this. Next week: something that floats, something that flies and something that does neither but looks good on a shelf.", hours: 40 + Double(i) * 24, list: true, .needsAttention)
         }
         add(g, "Parcel Post <noreply@parcels.example>", "We have your parcel", "Your parcel has reached our depot. We will tell you when it is on its way.", hours: 26, .needsAttention)
         add(g, "Bank <alerts@bank.example>", "Your sign-in code", "Your code is 000000. It expires in ten minutes.", hours: 21, .fleeting, reason: "A one-time code.")
         let bill = add(g, "Hill Energy <billing@energy.example>", "Your December bill is ready", "Your bill for December is ready. It is due on 9 January.", hours: 30, labels: ["\\Inbox", "Receipts"], .needsAttention, reason: "A bill that needs paying.")
         let old = add(g, "Photo Cloud <news@photos.example>", "Your memories from this week", "Look back at this week in other years.", hours: 50, .fleeting, reason: "An automated reminder.")
+        let past = (1...3).map { n in
+            add(g, "The Weekly Fold <hello@fold.example>", "Back issue \(n)", "One sheet of paper and a quiet evening.", hours: 200 + Double(n) * 168, list: true, .fleeting, reason: "A newsletter with nothing to act on.")
+        }
+        let later = add(w, "Travel Desk <desk@work.example>", "Choose your seat for March", "Seats for the March trip can be chosen from Monday.", hours: 28, .needsAttention, reason: "Asks you to choose a seat.")
+        store.setSnooze([later], SnoozeTime.choices().last?.date)
+        store.archive(past, expiredAt: Date().addingTimeInterval(-90_000))
         store.setFlagged([flagged], true)
         store.setDue([bill], Calendar.current.date(byAdding: .day, value: 5, to: Calendar.current.startOfDay(for: .now)))
         store.archive([old], expiredAt: Date().addingTimeInterval(-3600))

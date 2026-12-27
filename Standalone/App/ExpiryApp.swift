@@ -1,6 +1,5 @@
 import MailCore
 import SwiftUI
-import UserNotifications
 
 @main
 struct ExpiryApp: App {
@@ -38,6 +37,9 @@ struct ExpiryApp: App {
     /// Not left to the main window: without one, mail would neither arrive nor expire.
     func applicationDidFinishLaunching(_ notification: Notification) {
         AttachmentFiles.removeAll()
+        // Set before launching ends, or a click on a notification that launched the app is lost.
+        model.notifier.start { [model] in model.respond(to: $0, $1) }
+        if LoginItem.launchedApp { NSApp.hide(nil) }
         Task { await model.start() }
     }
 
@@ -130,18 +132,20 @@ struct MailCommands: Commands {
             Divider()
             Menu("Expiry") { ExpiryMenu(conversations: model.selected).environment(model) }.disabled(none)
             Menu("Due Date") { DueMenu(conversations: model.selected).environment(model) }.disabled(none)
+            Menu("Snooze") { SnoozeMenu(conversations: model.selected).environment(model) }.disabled(none || !model.selectionIsInInbox)
         }
     }
 }
 
 extension MailView {
-    static let favorites: [MailView] = [.inbox, .flagged, .due, .expiring, .drafts, .sent, .all]
+    static let favorites: [MailView] = [.inbox, .flagged, .due, .expiring, .drafts, .sent, .all, .snoozed]
 
     var icon: String {
         switch self {
         case .inbox: "tray"
         case .flagged: "flag"
         case .due: "calendar"
+        case .snoozed: "clock"
         case .expiring: "hourglass"
         case .expired: "hourglass.bottomhalf.filled"
         case .sent: "paperplane"

@@ -6,6 +6,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
     @Environment(\.openWindow) private var openWindow
+    @State private var showsAddAccount = false
     @AppStorage("sidebarWidth") private var sidebarWidth = 190.0
     @AppStorage("listWidth") private var listWidth = 330.0
 
@@ -20,7 +21,7 @@ struct MainView: View {
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
                     SidebarView()
-                    ActivityView()
+                    ActivityView(showsAddAccount: $showsAddAccount)
                 }
                 .frame(width: sidebar).background(Style.sidebar)
                 .modifier(ToolbarFade(height: top, color: Style.sidebar))
@@ -40,11 +41,12 @@ struct MainView: View {
         .onAppear {
             model.undoManager = undoManager
             model.openWindow = openWindow
-            if model.accounts.isEmpty { openWindow(id: "addAccount") }
+            if model.accounts.isEmpty { showsAddAccount = true }
         }
         .onChange(of: undoManager) { model.undoManager = undoManager }
         .focusedSceneValue(\.isMailWindow, true)
         .onOpenURL(perform: compose)
+        .sheet(isPresented: $showsAddAccount) { AddAccountView() }
     }
 
     /// mailto: links
@@ -178,11 +180,12 @@ private struct SidebarRow: View {
 struct ActivityView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @Binding var showsAddAccount: Bool
     @State private var activities: [String] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if model.accounts.isEmpty { Button("Add Account…") { openWindow(id: "addAccount") }.buttonStyle(.link) }
+            if model.accounts.isEmpty { Button("Add Account…") { showsAddAccount = true }.buttonStyle(.link) }
             ForEach(problems, id: \.self) { p in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle").frame(width: 14)

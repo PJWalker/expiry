@@ -17,7 +17,7 @@ struct SettingsView: View {
 
 private struct AccountsPane: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
+    @State private var adding = false
     @State private var removing: Account?
 
     var body: some View {
@@ -39,13 +39,13 @@ private struct AccountsPane: View {
                     } else if let p = model.problems[a.id] { Text(p) }
                 }
             }
-            Button("Add Account…") { openWindow(id: "addAccount") }
+            Button("Add Account…") { adding = true }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $adding) { AddAccountView() }
     }
 }
 
-/// In a window of its own.
 struct AddAccountView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -64,7 +64,7 @@ struct AddAccountView: View {
 
     var body: some View {
         Form {
-            Section {
+            Section("Add an Account") {
                 Picker("Type", selection: $provider) { ForEach(Provider.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
                 TextField("Your name", text: $name)
                 TextField("Email address", text: $email)
@@ -89,19 +89,10 @@ struct AddAccountView: View {
                 }
             }
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button(isChecking ? "Checking…" : "Sign In") { Task { await add() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(isChecking || !Address(email: email).isValid || password.isEmpty)
-            }
         }
         .formStyle(.grouped)
         .disabled(isChecking)
         .frame(width: 480)
-        .fixedSize(horizontal: false, vertical: true)
-        // The window keeps what was typed when it closes, and a password mustn't wait there.
-        .onDisappear { (email, password, username, problem) = ("", "", "", nil) }
         .onChange(of: email) { old, new in
             let guess = Provider.guess(email: new)
             if guess != .other { provider = guess }
@@ -111,6 +102,13 @@ struct AddAccountView: View {
             if smtpHost.isEmpty || smtpHost == was.smtp.host { smtpHost = now.smtp.host }
         }
         .onChange(of: smtpSecurity) { smtpPort = smtpSecurity == .tls ? 465 : 587 }
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button(isChecking ? "Checking…" : "Sign In") { Task { await add() } }
+                    .disabled(isChecking || !Address(email: email).isValid || password.isEmpty)
+            }
+        }
     }
 
     private func add() async {

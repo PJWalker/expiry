@@ -65,6 +65,8 @@ struct FlatMenu<Content: View>: View {
         .buttonStyle(FlatButtonStyle(width: 38))
         .fixedSize()
         .help(title)
+        // With this look, VoiceOver can't find the menu.
+        .accessibilityRepresentation { Menu(title) { content } }
     }
 }
 

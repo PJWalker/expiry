@@ -10,6 +10,8 @@ public enum RichText {
     }
     /// Marks the signature, so another account's can take its place. Never leaves the editor.
     static let signature = NSAttributedString.Key("ExpirySignature")
+    /// Marks the message being answered or forwarded, which doesn't belong in a template.
+    static let quoted = NSAttributedString.Key("ExpiryQuoted")
     /// Links in mail may only lead to these.
     static let schemes: Set<String> = ["http", "https", "mailto", "tel"]
 
@@ -409,7 +411,9 @@ public enum RichText {
     public static func body(signature html: String, quoted: String = "") -> NSAttributedString {
         let out = NSMutableAttributedString(attributedString: plain("\n"))
         out.append(signatureBlock(html))
-        out.append(plain(quoted))
+        let quote = NSMutableAttributedString(attributedString: plain(quoted))
+        quote.addAttribute(self.quoted, value: true, range: NSRange(location: 0, length: quote.length))
+        out.append(quote)
         return out
     }
 
@@ -433,16 +437,19 @@ public enum RichText {
         return out
     }
 
-    /// What was written, without the signature and the empty lines around it. For saving as a template.
-    public static func withoutSignature(_ text: NSAttributedString) -> NSAttributedString {
+    /// What was written, without the signature, the quoted message and the empty lines around it. For saving as a template.
+    public static func written(_ text: NSAttributedString) -> NSAttributedString {
         let out = NSMutableAttributedString(attributedString: replacingSignature(in: text, with: "") ?? text)
+        out.enumerateAttribute(quoted, in: NSRange(location: 0, length: out.length), options: .reverse) { v, r, _ in
+            if v != nil { out.deleteCharacters(in: r) }
+        }
         while out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
         while out.string.hasPrefix("\n") { out.deleteCharacters(in: NSRange(location: 0, length: 1)) }
         return out
     }
 
-    /// Text typed next to or in the signature isn't part of it.
+    /// Text typed next to or in the signature or the quoted message isn't part of it.
     public static func typing(_ attributes: [NSAttributedString.Key: Any]) -> [NSAttributedString.Key: Any] {
-        attributes.filter { $0.key != signature }
+        attributes.filter { $0.key != signature && $0.key != quoted }
     }
 }

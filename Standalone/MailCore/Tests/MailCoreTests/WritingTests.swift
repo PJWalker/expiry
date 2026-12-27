@@ -56,6 +56,10 @@ final class RichTextTests: XCTestCase {
         let other = RichText.replacingSignature(in: t, with: "")!
         XCTAssertEqual(other.string, "\n\n\nMaya wrote:\n> Hi")
         XCTAssertEqual(RichText.replacingSignature(in: other, with: "Work")!.string, "\n\nWork\n\nMaya wrote:\n> Hi")
+        // A template takes only what was written.
+        let reply = NSMutableAttributedString(attributedString: t)
+        reply.insert(RichText.plain("Thanks!"), at: 0)
+        XCTAssertEqual(RichText.written(reply).string, "Thanks!")
         // Text typed inside the signature survives.
         let edited = NSMutableAttributedString(attributedString: t)
         edited.insert(RichText.plain("mine"), at: 4)

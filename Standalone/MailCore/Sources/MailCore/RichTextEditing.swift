@@ -48,7 +48,7 @@ public enum RichTextEditing {
     /// Back to normal text. Lists stay.
     public static func clear(_ v: NSTextView) {
         restyle(v) { a in
-            let kept = a.filter { $0.key == .paragraphStyle || $0.key == RichText.signature }
+            let kept = a.filter { $0.key == .paragraphStyle || $0.key == RichText.signature || $0.key == RichText.quoted }
             a = RichText.base.merging(kept) { $1 }
         }
     }

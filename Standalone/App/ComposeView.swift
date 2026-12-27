@@ -14,6 +14,7 @@ struct ComposeView: View {
     @State private var problem: String?
     @State private var picksFiles = false
     @State private var picksTime = false
+    @State private var pickedTime: Date?
     @State private var namesTemplate = false
     @State private var templateName = ""
     @FocusState private var focus: Field?
@@ -96,12 +97,15 @@ struct ComposeView: View {
             if case .success(let urls) = result { attach(urls) }
         }
         .dropDestination(for: URL.self) { urls, _ in attach(urls.filter(\.isFileURL)); return true }
-        .sheet(isPresented: $picksTime) { SendTimeView { send(at: $0) } }
+        .sheet(isPresented: $picksTime, onDismiss: {
+            // Only now: the window can't close while the sheet is still closing.
+            if let time = pickedTime { pickedTime = nil; send(at: time) }
+        }) { SendTimeView { pickedTime = $0 } }
         .alert("Save as Template", isPresented: $namesTemplate) {
             TextField("Name", text: $templateName)
             Button("Save", action: saveTemplate).disabled(templateName.isEmpty)
             Button("Cancel", role: .cancel) {}
-        } message: { Text("Saves the subject and text, without the signature.") }
+        } message: { Text("Saves the subject and text, without the signature and the quoted message.") }
         .alert("The message wasn't sent", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(problem ?? "") }
@@ -114,7 +118,7 @@ struct ComposeView: View {
                 ForEach(model.writing.templates) { t in Button(t.name.isEmpty ? "Untitled" : t.name) { insert(t) } }
                 if !model.writing.templates.isEmpty { Divider() }
                 Button("Save as Template…") { templateName = d.message.subject; namesTemplate = true }
-            }.accessibilityLabel("Templates")
+            }
             Button { showsBcc.toggle() } label: { Label("Bcc", systemImage: "eye.slash") }.help("Show or hide Bcc").accessibilityLabel("Show or hide Bcc")
             Button { picksFiles = true } label: { Label("Attach", systemImage: "paperclip") }
                 .keyboardShortcut("a", modifiers: [.command, .shift]).help("Attach files").accessibilityLabel("Attach files")
@@ -122,7 +126,7 @@ struct ComposeView: View {
                 ForEach(SendTime.suggestions(), id: \.title) { t in Button("\(t.title), \(Dates.full(t.date))") { send(at: t.date) } }
                 Divider()
                 Button("Other…") { picksTime = true }
-            }.accessibilityLabel("Send Later").disabled(!isAddressed)
+            }.disabled(!isAddressed)
             Button { send() } label: { Label("Send", systemImage: "paperplane") }
                 .keyboardShortcut("d", modifiers: [.command, .shift]).help("Send").accessibilityLabel("Send")
                 .disabled(!isAddressed)
@@ -195,7 +199,7 @@ struct ComposeView: View {
 
     private func saveTemplate() {
         guard let d = draft else { return }
-        model.writing.templates.append(.init(name: templateName, subject: d.message.subject, html: RichText.html(RichText.withoutSignature(d.text))))
+        model.writing.templates.append(.init(name: templateName, subject: d.message.subject, html: RichText.html(RichText.written(d.text))))
     }
 
     private func attach(_ urls: [URL]) {
@@ -212,7 +216,7 @@ struct ComposeView: View {
     // MARK: Sending
 
     private func send(at date: Date? = nil) {
-        guard let draft else { return }
+        guard let draft, !isSent else { return }   // never twice
         let all = [draft.to, draft.cc, draft.bcc].flatMap(Address.parseList)
         guard !all.isEmpty else { problem = "Add at least one recipient."; return }
         if let bad = all.first(where: { !$0.isValid }) { problem = "“\(bad.email)” isn't a valid address."; return }
@@ -239,7 +243,7 @@ private struct SendTimeView: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Schedule") { dismiss(); send(date) }.keyboardShortcut(.defaultAction).disabled(date < .now)
+                Button("Schedule") { send(date); dismiss() }.keyboardShortcut(.defaultAction).disabled(date < .now)
             }
         }
         .padding(20)

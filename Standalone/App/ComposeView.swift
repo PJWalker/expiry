@@ -85,7 +85,7 @@ struct ComposeView: View {
         .toolbar {
             ToolbarItem(placement: .navigation) { FormatButtons(controller: editor) }
                 .sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible)
+            ToolbarSpacer(.flexible, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) { tools(d.wrappedValue) }
                 .sharedBackgroundVisibility(.hidden)
         }

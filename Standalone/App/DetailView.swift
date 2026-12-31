@@ -51,9 +51,6 @@ struct MailToolbar: ToolbarContent {
 
     var body: some ToolbarContent {
         item {
-            button("Get New Mail", "arrow.clockwise") { Task { await model.refresh(full: true) } }.disabled(!model.syncing.isEmpty)
-        }
-        item {
             button("New Message", "square.and.pencil") { if let d = model.newDraft() { openWindow(id: "compose", value: model.open(d)) } }
                 .disabled(model.accounts.isEmpty)
         }

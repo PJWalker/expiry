@@ -368,7 +368,7 @@ struct FlatTable: NSViewRepresentable {
         DispatchQueue.main.async { [weak marker] in
             var parent = marker?.superview
             while let p = parent {
-                if let table = first(NSTableView.self, in: p) {
+                if let table = firstView(NSTableView.self, in: p) {
                     table.selectionHighlightStyle = .none
                     table.intercellSpacing = .zero
                     table.sizeLastColumnToFit()   // it left room for the gap
@@ -385,9 +385,9 @@ struct FlatTable: NSViewRepresentable {
     }
 }
 
-private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+func firstView<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
     if let v = view as? T { return v }
-    for s in view.subviews { if let v = first(type, in: s) { return v } }
+    for s in view.subviews { if let v = firstView(type, in: s) { return v } }
     return nil
 }
 
@@ -465,7 +465,7 @@ private struct PlainTextField: NSViewRepresentable {
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.text = ""
                 // Back to the message list, so the arrow keys work.
-                control.window?.makeFirstResponder(control.window?.contentView.flatMap { first(NSTableView.self, in: $0) })
+                control.window?.makeFirstResponder(control.window?.contentView.flatMap { firstView(NSTableView.self, in: $0) })
             case #selector(NSResponder.insertNewline(_:)):
                 parent.submit()
             default: return false

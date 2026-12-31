@@ -243,7 +243,7 @@ private struct BlurLayers: NSViewRepresentable {
         private func measure() {
             guard let window, let toolbar = window.toolbar, let items else { return }
             // Without those that don't fit any more and went into the overflow menu.
-            let shown = (toolbar.visibleItems ?? toolbar.items).compactMap(\.view).filter { first(NothingToBlur.Mark.self, in: $0) == nil }
+            let shown = (toolbar.visibleItems ?? toolbar.items).compactMap(\.view).filter { firstView(NothingToBlur.Mark.self, in: $0) == nil }
             let frames = shown.filter { $0.window != nil }.map { v in
                 let r = v.convert(v.bounds, to: nil)
                 return r.minX...r.maxX

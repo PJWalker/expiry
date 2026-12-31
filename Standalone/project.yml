@@ -52,5 +52,9 @@ schemes:
   Expiry:
     build:
       targets: {Expiry: all}
+      postActions:
+        - name: Install Expiry in Applications
+          settingsTarget: Expiry
+          script: /bin/bash "$SRCROOT/Scripts/install-built-app.sh"
     run:
       config: Debug

@@ -81,7 +81,7 @@ Next to each message and sender is a picture, the first of these that exists:
 
 Logos are fetched from the organisation's own site, once, when its mail first comes on screen or its picture is needed in the Dock, and kept on this Mac. No logo service is involved. A site may keep its icon on another host. The request doesn't say which message or address it is for, but it does tell the site that someone at your internet address looked. Turn it off in Settings > Senders. A logo is no proof that mail is genuine.
 
-Each open message has a header with its actions, which stays in view while you scroll through it. The actions concern that message only; those in the Message menu and in the list's right-click menu concern the whole selection. Right-click a message, or choose View > Customize Message Actions…, to rearrange them, with spaces and separators. The sidebar and the list scroll on under the toolbar, and are blurred only behind its items. To check for mail, pull the message list down, or choose Mailbox > Get All New Mail. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
+Each message has a header with its subject, sender and actions, which stays in view while you scroll through it. The actions show for the message at the top, or for the one under the pointer. They concern that message only; those in the Message menu and in the list's right-click menu concern the whole selection. Right-click a message, or choose View > Customize Message Actions…, to rearrange them, with spaces and separators. The sidebar and the list scroll on under the toolbar, and are blurred only behind its items. To check for mail, pull the message list down, or choose Mailbox > Get All New Mail. While mail is checked or assessed, the bottom of the sidebar says so. Problems show there too.
 
 The Dock icon shows the unread messages in the Inboxes of all accounts: up to three as a stack of their senders' pictures, the newest on top, and more than that as a number. The icon is `App/AppIcon.icon`, which opens in Icon Composer.
 
@@ -104,7 +104,7 @@ Results on this Mac show as you type. They look at subjects, people and the star
 - **Attachments**: click one for Quick Look. Right-click to open it, or to save it or all of them to Downloads.
 - **Invitations** show the event, with Accept, Maybe and Decline. Your answer is mailed to the organizer. It isn't added to a calendar: use Open in Calendar for that.
 - **Find in messages** covers every message in the pane, and opens the closed ones.
-- **Summarize**, under the subject of a conversation with several messages, uses Apple's on-device model. Nothing is sent anywhere. For a very long conversation it reads mostly the newest messages.
+- **Summarize**, above a conversation with several messages, uses Apple's on-device model. Nothing is sent anywhere. For a very long conversation it reads mostly the newest messages.
 
 ## Writing
 - **Undo send**: a message is held back for 10 seconds. Choose Undo at the bottom of the sidebar, press ⌘Z in the main window, or use the Message menu. Settings > Writing changes the time or turns it off.

@@ -4,23 +4,11 @@ import UniformTypeIdentifiers
 
 struct DetailView: View {
     @Environment(AppModel.self) private var model
-    /// The height of the window's toolbar, which has nothing in it above the messages. The subject takes its place.
-    let top: CGFloat
     @State private var width: CGFloat = 0
 
     var body: some View {
         let cs = model.selected, group = model.selectedGroup, isReading = group != nil || cs.count == 1
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isReading {
-                    let title = group?.title ?? cs[0].subject
-                    Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(title).accessibilityAddTraits(.isHeader)
-                    if let group { Text("\(group.conversations.count) conversations").font(.system(size: 11)).foregroundStyle(.secondary).fixedSize() }
-                }
-            }
-            .padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading).frame(height: top)
-            // The messages go on under it, up to the window's edge.
-            .background(Style.content).zIndex(2)
             if model.finder.isShown, isReading { FindBar(finder: model.finder).zIndex(2) }
             Group {
                 if let group {
@@ -38,6 +26,8 @@ struct DetailView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // The toolbar has nothing in it over this column, so messages reach the window's edge, and stay sharp there.
+        .scrollEdgeEffectHidden(true, for: .top)
         .ignoresSafeArea(edges: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .overlay(alignment: .bottom) { if model.actions.isCustomizing { ActionPalette(hasOwnBar: cs.isEmpty) } }
@@ -149,15 +139,16 @@ struct ConversationView: View {
     @Environment(AppModel.self) private var model
     let conversation: Conversation
     @State private var opened: Set<String> = []
+    @State private var active = ActiveMessage()
 
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    if conversation.messages.count > 1 { SummaryView(conversation: conversation).padding(.horizontal, 16).padding(.bottom, 10) }
+                    if showsSummary { SummaryView(conversation: conversation).padding(.horizontal, 16).padding(.vertical, 10) }
                     ForEach(conversation.messages) { m in
-                        HLine()
-                        MessageCard(message: m, isOpen: isOpen(m)) {
+                        if m.id != conversation.messages.first?.id || showsSummary { HLine() }
+                        MessageCard(message: m, isOpen: isOpen(m), active: active, isFirst: m.id == conversation.messages.first?.id) {
                             if opened.contains(m.id) { opened.remove(m.id) } else { opened.insert(m.id) }
                         } scrollToTop: { scroll.scrollTo(m.id, anchor: .top) }
                         .id(m.id)
@@ -172,6 +163,8 @@ struct ConversationView: View {
             }
         }
     }
+
+    private var showsSummary: Bool { conversation.messages.count > 1 && (Summarizer.isAvailable || model.summary(of: conversation) != nil) }
 
     /// Finding opens them all, or it would miss what's in the closed ones.
     private func isOpen(_ m: MessageRecord) -> Bool { opened.contains(m.id) || conversation.messages.count == 1 || model.finder.isSearching }
@@ -188,15 +181,17 @@ struct GroupView: View {
     /// and get their heights wrong, so mail would jump when scrolling back up.
     @State private var seen: Set<String> = []
     @State private var limit = 30
+    @State private var active = ActiveMessage()
 
     var body: some View {
+        let conversations = self.conversations, first = conversations.first?.messages.first?.id
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(conversations.prefix(limit)) { c in
-                        HLine()
+                        if c.messages.first?.id != first { HLine() }
                         ForEach(c.messages) { m in
-                            MessageCard(message: m, isOpen: !closed.contains(m.id), loads: seen.contains(m.id) || model.finder.isSearching, offersUnsubscribe: firsts.contains(m.id), showsSubject: true) {
+                            MessageCard(message: m, isOpen: !closed.contains(m.id), active: active, isFirst: m.id == first, loads: seen.contains(m.id) || model.finder.isSearching, offersUnsubscribe: firsts.contains(m.id)) {
                                 if closed.remove(m.id) == nil { closed.insert(m.id) }
                             } scrollToTop: { scroll.scrollTo(m.id, anchor: .top) }
                             .id(m.id)
@@ -253,10 +248,10 @@ struct MessageCard: View {
     @Environment(\.openWindow) private var openWindow
     let message: MessageRecord
     let isOpen: Bool
+    let active: ActiveMessage
+    let isFirst: Bool
     var loads = true
     var offersUnsubscribe = true
-    /// Where messages of several conversations follow each other.
-    var showsSubject = false
     let toggle: () -> Void
     /// Brings its top to the top.
     let scrollToTop: () -> Void
@@ -289,6 +284,12 @@ struct MessageCard: View {
         .font(.system(size: 12))
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { cardHeight = $0.height; width = $0.width }
+        .onGeometryChange(for: Bool.self) { g in
+            let f = g.frame(in: .scrollView)
+            return f.minY < 1 && f.maxY > -1
+        } action: { active.set(top: message.id, $0) }
+        .background { PointerArea { active.set(hovered: message.id, $0) } }
+        .onDisappear { active.remove(message.id) }
         .contextMenu {
             Button("Reply") { open(model.reply(to: message, all: false)) }
             Button("Reply All") { open(model.reply(to: message, all: true)) }
@@ -337,55 +338,71 @@ struct MessageCard: View {
     /// Only this message, for what the actions do.
     private var only: Conversation { Conversation(id: message.id, accountID: message.accountID, messages: [message], matching: [message]) }
 
+    private var isAtTop: Bool { active.isAtTop(message.id, isFirst: isFirst) }
+
+    private var showsActions: Bool {
+        if model.actions.isCustomizing { return isAtTop }
+        // Not taken away while they have a popover open.
+        if let row = model.prompt?.row, row.hasPrefix("header:") { return row == anchor }
+        return active.hovered.map { $0 == message.id } ?? isAtTop
+    }
+
+    private var anchor: String { "header:" + message.id }
+
     @ViewBuilder private var header: some View {
-        let actions = ActionBar.width(of: model.actions.items)
-        // Beside the sender if that leaves the names readable, and else below.
-        let isBeside = isOpen && !model.actions.isCustomizing && width - 32 - actions >= 340
-        // The full date would take the room of the names.
-        let hasFullDate = isOpen && width - 32 - (isBeside ? actions : 0) >= 420
+        let isDraft = message.labels.contains(Label.drafts)
+        // The subject keeps some room. Actions that don't fit beside it go into the menu at their end.
+        let room = min(ActionBar.width(of: model.actions.items), max(60, width - 32 - 40 - 130 - (isDraft ? 90 : 0)))
+        let hasBar = showsActions && !model.actions.isCustomizing
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 8) {
-                Button {
-                    // Without the text it stood over, a header that is stuck would be far above what's on screen.
-                    if isStuck, isOpen { scrollToTop() }
-                    toggle()
-                } label: { sender.contentShape(.rect) }.buttonStyle(.plain)
-                if isBeside { bar(actions).fixedSize() }
-                HStack(spacing: 6) {
-                    if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small).accessibilityLabel("Flagged") }
-                    Text(hasFullDate ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
-                        .help(message.received.formatted(date: .complete, time: .shortened))
+            Button {
+                // Without the text it stood over, a header that is stuck would be far above what's on screen.
+                if isStuck, isOpen { scrollToTop() }
+                toggle()
+            } label: { summary(beside: (hasBar ? room + 8 : 0) + (isDraft ? 90 : 0)).contentShape(.rect) }
+            .buttonStyle(.plain)
+            .overlay(alignment: .topTrailing) {
+                HStack(spacing: 8) {
+                    if isDraft { Button("Edit Draft") { Task { open(await model.edit(draft: message)) } }.fixedSize() }
+                    if hasBar { bar(room).fixedSize() }
                 }
-                .frame(minHeight: isBeside ? 24 : 16)
-                if message.labels.contains(Label.drafts) {
-                    Button("Edit Draft") { Task { open(await model.edit(draft: message)) } }
-                }
+                .frame(height: Self.titleHeight)
             }
-            // The first icon is level with the names above it.
-            if isOpen, !isBeside { bar(width - 66).padding(.leading, 34) }
+            if showsActions, model.actions.isCustomizing { bar(width - 72).padding(.leading, 40) }
         }
     }
 
     private func bar(_ width: CGFloat) -> some View {
-        ActionBar(conversations: [only], message: message, anchor: "header:" + message.id, width: width)
+        ActionBar(conversations: [only], message: message, anchor: anchor, width: width)
     }
 
-    private var name: some View { Text(message.from.display).font(.system(size: 13, weight: .semibold)).lineLimit(1) }
+    /// As high as the actions, so that nothing moves when they come and go.
+    private static let titleHeight: CGFloat = 24
 
-    private var sender: some View {
-        HStack(alignment: .top, spacing: 8) {
-            AvatarView(sender: message.from).padding(.top, 1)
+    /// The subject, with room for what is beside it, and the details below at full width.
+    private func summary(beside: CGFloat) -> some View {
+        let subject = message.subject.isEmpty ? "(No Subject)" : message.subject
+        let people = message.to + message.cc
+        return HStack(alignment: .top, spacing: 8) {
+            AvatarView(sender: message.from).padding(.top, 2)
             VStack(alignment: .leading, spacing: 1) {
-                // The address only if all of it fits.
-                ViewThatFits(in: .horizontal) {
-                    if isOpen, !message.from.name.isEmpty { HStack { name; Text(message.from.email).foregroundStyle(.secondary).lineLimit(1).textSelection(.enabled) } }
-                    name
+                Text(subject).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(subject).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, minHeight: Self.titleHeight, maxHeight: Self.titleHeight, alignment: .leading)
+                    .padding(.trailing, beside)
+                HStack(spacing: 8) {
+                    if message.flagged { Image(systemName: "flag.fill").foregroundStyle(.orange).imageScale(.small).accessibilityLabel("Flagged") }
+                    Text(width >= 420 ? message.received.formatted(date: .abbreviated, time: .shortened) : Dates.list(message.received)).foregroundStyle(.secondary).fixedSize()
+                        .help(message.received.formatted(date: .complete, time: .shortened))
+                    // The address only if all of it fits.
+                    ViewThatFits(in: .horizontal) {
+                        if !message.from.name.isEmpty { HStack(spacing: 8) { name; Text(message.from.email).foregroundStyle(.secondary).lineLimit(1) } }
+                        name
+                    }
+                    .help(message.from.full)
                 }
-                .help(message.from.full)
-                if showsSubject { Text(message.subject.isEmpty ? "(No Subject)" : message.subject).fontWeight(.semibold).lineLimit(1).help(message.subject) }
                 if isOpen {
-                    Text("To: " + (message.to + message.cc).map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(1)
-                        .help((message.to + message.cc).map(\.full).joined(separator: ", "))
+                    Text("To: " + people.map(\.display).joined(separator: ", ")).foregroundStyle(.secondary).lineLimit(1)
+                        .help(people.map(\.full).joined(separator: ", "))
                 } else {
                     Text(message.snippet).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -393,6 +410,8 @@ struct MessageCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
+
+    private var name: some View { Text(message.from.display).fontWeight(.medium).lineLimit(1) }
 
     @ViewBuilder private var bodyView: some View {
         if let content {

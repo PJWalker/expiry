@@ -30,7 +30,7 @@ struct MainView: View {
                     .modifier(ToolbarFade(height: top, color: Style.content, width: window.size.width, items: model.toolbarItems))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
                 ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest).ignoresSafeArea(edges: .top)
-                DetailView(top: top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
             }
             // An action dragged out of a message's header to anywhere else goes away.
             .dropDestination(for: String.self, isEnabled: model.actions.isCustomizing) { dragged, _ in

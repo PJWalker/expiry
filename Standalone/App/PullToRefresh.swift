@@ -4,13 +4,17 @@ import SwiftUI
 /// How far the message list is pulled down past its top. SwiftUI's own `refreshable` doesn't do this on the Mac.
 @MainActor @Observable
 final class Pull {
-    /// How far to pull before it counts.
-    static let enough: CGFloat = 50
+    /// How far to pull before it counts. The list gives way by only 7% of what the fingers travel, so this takes them
+    /// about 285 points: one deliberate stroke.
+    static let enough: CGFloat = 20
+    /// A flick at the top has bounced back by then.
+    static let soonest = 0.3
     fileprivate(set) var distance: CGFloat = 0
 }
 
-/// Watches the list it is in the background of. Only a pull with the fingers on the trackpad counts,
-/// not the bounce after a fast scroll to the top.
+/// Watches the list it is in the background of. Only a pull that starts at the top and is held counts, not the bounce
+/// after a fast scroll. When the fingers lift can't be used for that: AppKit follows a scroll by itself, and the app
+/// sees only its first event.
 struct PullToRefresh: NSViewRepresentable {
     let pull: Pull
     let refresh: () -> Void
@@ -21,7 +25,9 @@ struct PullToRefresh: NSViewRepresentable {
         private weak var scroll: NSScrollView?
         private var monitor: Any?
         private var observer: NSObjectProtocol?
-        private var isTouching = false
+        private var startedAtTop = false
+        private var began = 0.0
+        private var isReturning = false
         /// Once for each pull.
         private var hasFired = false
 
@@ -39,7 +45,7 @@ struct PullToRefresh: NSViewRepresentable {
         private func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             if let observer { NotificationCenter.default.removeObserver(observer) }
-            (monitor, observer, scroll, isTouching) = (nil, nil, nil, false)
+            (monitor, observer, scroll, startedAtTop) = (nil, nil, nil, false)
             pull?.distance = 0
         }
 
@@ -61,20 +67,29 @@ struct PullToRefresh: NSViewRepresentable {
         }
 
         private func scrolled(_ e: NSEvent) {
-            if e.phase == .began {
-                attach()
-                hasFired = false
-                isTouching = scroll.map { e.window === window && $0.bounds.contains($0.convert(e.locationInWindow, from: nil)) } ?? false
-            } else if e.phase == .ended || e.phase == .cancelled || !e.momentumPhase.isEmpty {
-                isTouching = false
-            }
+            guard e.phase == .began else { return }
+            attach()
+            (hasFired, isReturning, began) = (false, false, ProcessInfo.processInfo.systemUptime)
+            startedAtTop = scroll.map { e.window === window && $0.bounds.contains($0.convert(e.locationInWindow, from: nil)) && top($0) > -1 } ?? false
+            // For a pull that is already held still by then.
+            if startedAtTop { DispatchQueue.main.asyncAfter(deadline: .now() + Pull.soonest) { [weak self] in self?.fireIfPulled() } }
         }
+
+        /// How far the top of the list is below its place. Negative once scrolled down.
+        private func top(_ s: NSScrollView) -> CGFloat { -s.contentInsets.top - s.contentView.bounds.minY }
 
         private func moved() {
             guard let scroll, let pull else { return }
-            let distance = max(0, -scroll.contentInsets.top - scroll.contentView.bounds.minY)
-            if pull.distance != distance { pull.distance = distance }
-            guard isTouching, !hasFired, distance >= Pull.enough else { return }
+            let distance = max(0, top(scroll))
+            guard pull.distance != distance else { return }
+            isReturning = distance < pull.distance
+            pull.distance = distance
+            fireIfPulled()
+        }
+
+        private func fireIfPulled() {
+            guard startedAtTop, !hasFired, !isReturning, let pull, pull.distance >= Pull.enough,
+                  ProcessInfo.processInfo.systemUptime - began >= Pull.soonest else { return }
             hasFired = true
             NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
             refresh()

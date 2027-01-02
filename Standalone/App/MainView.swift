@@ -312,7 +312,7 @@ struct ConversationListView: View {
         .environment(\.defaultMinListRowHeight, 24)
         .background(FlatTable(selection: model.selection))
         .background(PullToRefresh(pull: pull, refresh: refresh))
-        .overlay(alignment: .top) { if !isRefreshing { PullIndicator(pull: pull) } }
+        .overlay(alignment: .top) { if !isRefreshing { PullIndicator(pull: pull).transition(.identity) } }
         .accessibilityAction(named: "Get New Mail", refresh)
         .focused($isFocused)
         .onAppear { isFocused = true }

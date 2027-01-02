@@ -126,6 +126,8 @@ Results on this Mac show as you type. They look at subjects, people and the star
 brew install xcodegen
 cd Standalone && xcodegen && open Expiry.xcodeproj
 ```
+Local builds of the Expiry scheme install the app at `/Applications/Expiry.app`. For a build that should stay in Derived Data, set `EXPIRY_SKIP_INSTALL=1` in the environment when running `xcodebuild`. CI skips installation.
+
 Run with `--demo` to see it with made-up mail and no account, and `--compose` as well to start with a reply. Needs macOS 26, and Apple Intelligence for the on-device model. Without it, only your rules and the built-in ones make mail expire.
 
 Tests: `swift test --package-path Standalone/MailCore`. The workflow also runs them against a real IMAP server (Dovecot).

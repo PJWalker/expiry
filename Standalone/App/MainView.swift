@@ -30,7 +30,7 @@ struct MainView: View {
                     .modifier(ToolbarFade(height: top, color: Style.content, width: window.size.width, items: model.toolbarItems))
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.listColumn = $0 }
                 ColumnDivider(width: Binding(get: { list }, set: { listWidth = $0 }), range: 260...widest).ignoresSafeArea(edges: .top)
-                DetailView(top: top).frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
+                DetailView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Style.content)
             }
             // An action dragged out of a message's header to anywhere else goes away.
             .dropDestination(for: String.self, isEnabled: model.actions.isCustomizing) { dragged, _ in
@@ -263,6 +263,8 @@ struct ConversationListView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.controlActiveState) private var activeState
     @FocusState private var isFocused: Bool
+    @State private var pull = Pull()
+    @State private var isRefreshing = false
 
     var body: some View {
         ScrollViewReader { scroll in
@@ -274,6 +276,11 @@ struct ConversationListView: View {
     private var list: some View {
         @Bindable var model = model
         return List(selection: $model.selection) {
+            if isRefreshing {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 28)
+                    .listRowInsets(EdgeInsets()).listRowSeparator(.hidden).listRowBackground(Color.clear).selectionDisabled()
+                    .accessibilityLabel("Checking for mail")
+            }
             ForEach(model.groups) { g in
                 let hasHeading = model.hasHeading(g), isOpen = model.isOpen(g)
                 if hasHeading {
@@ -304,6 +311,9 @@ struct ConversationListView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 24)
         .background(FlatTable(selection: model.selection))
+        .background(PullToRefresh(pull: pull, refresh: refresh))
+        .overlay(alignment: .top) { if !isRefreshing { PullIndicator(pull: pull).transition(.identity) } }
+        .accessibilityAction(named: "Get New Mail", refresh)
         .focused($isFocused)
         .onAppear { isFocused = true }
         .onKeyPress(.rightArrow) { model.unfold(true) ? .handled : .ignored }
@@ -323,6 +333,15 @@ struct ConversationListView: View {
                 Text(model.search.isEmpty ? empty : "No results for “\(model.search)”")
                     .font(.system(size: 13)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
             }
+        }
+    }
+
+    private func refresh() {
+        guard !isRefreshing, !model.accounts.isEmpty else { return }
+        withAnimation { isRefreshing = true }
+        Task {
+            await model.refresh(full: true)
+            withAnimation { isRefreshing = false }
         }
     }
 

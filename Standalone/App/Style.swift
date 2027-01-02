@@ -243,7 +243,7 @@ private struct BlurLayers: NSViewRepresentable {
         private func measure() {
             guard let window, let toolbar = window.toolbar, let items else { return }
             // Without those that don't fit any more and went into the overflow menu.
-            let shown = (toolbar.visibleItems ?? toolbar.items).compactMap(\.view).filter { first(NothingToBlur.Mark.self, in: $0) == nil }
+            let shown = (toolbar.visibleItems ?? toolbar.items).compactMap(\.view).filter { firstView(NothingToBlur.Mark.self, in: $0) == nil }
             let frames = shown.filter { $0.window != nil }.map { v in
                 let r = v.convert(v.bounds, to: nil)
                 return r.minX...r.maxX
@@ -294,12 +294,13 @@ private struct BlurLayers: NSViewRepresentable {
         private func arrange() {
             guard let content = window?.contentView, let frame = content.superview else { return }
             addOrRemoveStacks(in: frame, above: content)
+            let end = lines.last ?? content.frame.width   // the messages beside the list stay sharp
             for (span, layers) in zip(spans, stacks) {
                 for (i, l) in layers.enumerated() {
                     let part = CGFloat(i) / CGFloat(layers.count), h = height * (1 - CGFloat(i) / CGFloat(layers.count + 1))
                     // Weaker at the sides too, except at the window's edges.
                     let left = span.lowerBound > 0 ? span.lowerBound + part * ToolbarItems.feather : 0
-                    let right = span.upperBound < content.frame.width ? span.upperBound - part * ToolbarItems.feather : content.frame.width
+                    let right = span.upperBound < end ? span.upperBound - part * ToolbarItems.feather : end
                     l.frame = NSRect(x: content.frame.minX + left, y: content.frame.maxY - h, width: max(0, right - left), height: h)
                     l.autoresizingMask = [.minYMargin]
                 }
@@ -368,7 +369,7 @@ struct FlatTable: NSViewRepresentable {
         DispatchQueue.main.async { [weak marker] in
             var parent = marker?.superview
             while let p = parent {
-                if let table = first(NSTableView.self, in: p) {
+                if let table = firstView(NSTableView.self, in: p) {
                     table.selectionHighlightStyle = .none
                     table.intercellSpacing = .zero
                     table.sizeLastColumnToFit()   // it left room for the gap
@@ -385,9 +386,9 @@ struct FlatTable: NSViewRepresentable {
     }
 }
 
-private func first<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
+func firstView<T: NSView>(_ type: T.Type, in view: NSView) -> T? {
     if let v = view as? T { return v }
-    for s in view.subviews { if let v = first(type, in: s) { return v } }
+    for s in view.subviews { if let v = firstView(type, in: s) { return v } }
     return nil
 }
 
@@ -465,7 +466,7 @@ private struct PlainTextField: NSViewRepresentable {
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.text = ""
                 // Back to the message list, so the arrow keys work.
-                control.window?.makeFirstResponder(control.window?.contentView.flatMap { first(NSTableView.self, in: $0) })
+                control.window?.makeFirstResponder(control.window?.contentView.flatMap { firstView(NSTableView.self, in: $0) })
             case #selector(NSResponder.insertNewline(_:)):
                 parent.submit()
             default: return false

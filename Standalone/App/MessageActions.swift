@@ -152,6 +152,12 @@ struct ActionBar: View {
 
     static func width(of items: [MessageActions.Item]) -> CGFloat { items.reduce(0) { $0 + $1.action.width + 1 } }
 
+    /// How much of the room they take, with the menu for those that don't fit.
+    static func width(of items: [MessageActions.Item], in room: CGFloat) -> CGFloat {
+        let all = width(of: items)
+        return all <= room ? all : width(of: Array(items.prefix(fitting(items, room)))) + 29
+    }
+
     var body: some View {
         Group {
             if model.actions.isCustomizing { EditableActions() } else { bar }
@@ -162,11 +168,11 @@ struct ActionBar: View {
     /// The ones that aren't in the menu at the end.
     private var shown: [MessageAction] {
         let items = model.actions.items
-        return model.actions.isCustomizing ? [] : items.prefix(fitting(items)).map(\.action)
+        return model.actions.isCustomizing ? [] : items.prefix(Self.fitting(items, width)).map(\.action)
     }
 
     private var bar: some View {
-        let items = model.actions.items, shown = fitting(items), rest = items.dropFirst(shown).filter { !$0.action.repeats }
+        let items = model.actions.items, shown = Self.fitting(items, width), rest = items.dropFirst(shown).filter { !$0.action.repeats }
         return HStack(spacing: 1) {
             ForEach(items.prefix(shown)) { view($0.action) }
             if !rest.isEmpty {
@@ -176,7 +182,7 @@ struct ActionBar: View {
         }
     }
 
-    private func fitting(_ items: [MessageActions.Item]) -> Int {
+    private static func fitting(_ items: [MessageActions.Item], _ width: CGFloat) -> Int {
         if Self.width(of: items) <= width { return items.count }
         var used: CGFloat = 29
         return items.prefix { used += $0.action.width + 1; return used <= width }.count

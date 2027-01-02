@@ -294,12 +294,13 @@ private struct BlurLayers: NSViewRepresentable {
         private func arrange() {
             guard let content = window?.contentView, let frame = content.superview else { return }
             addOrRemoveStacks(in: frame, above: content)
+            let end = lines.last ?? content.frame.width   // the messages beside the list stay sharp
             for (span, layers) in zip(spans, stacks) {
                 for (i, l) in layers.enumerated() {
                     let part = CGFloat(i) / CGFloat(layers.count), h = height * (1 - CGFloat(i) / CGFloat(layers.count + 1))
                     // Weaker at the sides too, except at the window's edges.
                     let left = span.lowerBound > 0 ? span.lowerBound + part * ToolbarItems.feather : 0
-                    let right = span.upperBound < content.frame.width ? span.upperBound - part * ToolbarItems.feather : content.frame.width
+                    let right = span.upperBound < end ? span.upperBound - part * ToolbarItems.feather : end
                     l.frame = NSRect(x: content.frame.minX + left, y: content.frame.maxY - h, width: max(0, right - left), height: h)
                     l.autoresizingMask = [.minYMargin]
                 }

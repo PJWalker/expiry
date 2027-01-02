@@ -288,7 +288,7 @@ struct MessageCard: View {
             let f = g.frame(in: .scrollView)
             return f.minY < 1 && f.maxY > -1
         } action: { active.set(top: message.id, $0) }
-        .background { PointerArea { active.set(hovered: message.id, $0) } }
+        .background { PointerArea { active.set(hovered: message.id, $0) }.padding(.top, -1) }   // with the line above it
         .onDisappear { active.remove(message.id) }
         .contextMenu {
             Button("Reply") { open(model.reply(to: message, all: false)) }
@@ -359,7 +359,7 @@ struct MessageCard: View {
                 // Without the text it stood over, a header that is stuck would be far above what's on screen.
                 if isStuck, isOpen { scrollToTop() }
                 toggle()
-            } label: { summary(beside: (hasBar ? room + 8 : 0) + (isDraft ? 90 : 0)).contentShape(.rect) }
+            } label: { summary(beside: (hasBar ? ActionBar.width(of: model.actions.items, in: room) + 8 : 0) + (isDraft ? 90 : 0)).contentShape(.rect) }
             .buttonStyle(.plain)
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 8) {

@@ -32,12 +32,32 @@ struct PointerArea: NSViewRepresentable {
     final class Area: NSView {
         var changed: (Bool) -> Void = { _ in }
         private var isInside = false
+        private var observers: [NSObjectProtocol] = []
 
-        override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if trackingAreas.isEmpty {
-                addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            clipsToBounds = true   // or its visible part, which is what is tracked, would be the whole pane
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+        }
+        required init?(coder: NSCoder) { nil }
+
+        /// Nothing is entered or left when it is the mail that moves, by scrolling or because a message above has loaded.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window, let clip = enclosingScrollView?.contentView, let document = clip.documentView else { return }
+            clip.postsBoundsChangedNotifications = true
+            document.postsFrameChangedNotifications = true
+            let sources: [(Notification.Name, AnyObject)] = [(NSView.boundsDidChangeNotification, clip), (NSView.frameDidChangeNotification, document), (NSWindow.didBecomeKeyNotification, window)]
+            observers = sources.map { name, object in
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.look() }
+                }
             }
+        }
+
+        private func look() {
             guard let window, window.isKeyWindow else { return }
             set(visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)))
         }
